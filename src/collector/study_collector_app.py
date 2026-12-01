@@ -1103,7 +1103,12 @@ class StudyCollectorDesktopApp:
     # -----------------------------------------------------------------
 
     def _init_optional_system_tray(self) -> None:
-        """패키징 환경에 pystray + Pillow가 설치되어 있으면 메뉴바/시스템 트레이 아이콘을 자동 활성화합니다."""
+        """Windows 환경에 pystray + Pillow가 설치되어 있으면 시스템 트레이 아이콘을 자동 활성화합니다."""
+        # macOS에서는 Tkinter가 메인 스레드 AppKit 루프를 점유하므로,
+        # pystray를 백그라운드 스레드에서 호출하면 NSStatusItem 메인 스레드 제약으로 크래시(SIGTRAP)가 발생합니다.
+        if IS_MAC:
+            self._tray_icon = None
+            return
         try:
             import pystray  # type: ignore
             from PIL import Image, ImageDraw  # type: ignore
