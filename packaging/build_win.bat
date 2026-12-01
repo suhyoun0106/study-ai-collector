@@ -23,5 +23,6 @@ python -m PyInstaller ^
   --hidden-import "cloud_uploader" ^
   --hidden-import "crypto_tools" ^
   src\collector\study_collector_app.py
+if errorlevel 1 exit /b 1
 
 echo [2/2] Done: dist\StudyAICollector-Windows.exe
