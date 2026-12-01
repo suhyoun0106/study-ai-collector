@@ -1,0 +1,6 @@
+{
+  "files.readonlyInclude": {
+    "data/raw/**": true
+  },
+  "csv-edit.initiallyIsInReadonlyMode": true
+}

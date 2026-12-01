@@ -1,0 +1,8 @@
+{
+  "app_version": "2.1.0",
+  "broker_upload_url": "https://script.google.com/macros/s/AKfycbw7xSI1qkV2gBM5lFSXGJ4vqicss04dHJFJwE6PLxQFUmyluDQhqiUcCSQZQ3KDvAjm/exec",
+  "default_participant_code": "coffee12",
+  "chunk_minutes": 30,
+  "upload_interval_minutes": 30,
+  "public_key_der_b64": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7gLrEG8Qz2jn1f5zniTEcn6sKsMfpKkeH1BNWJicSALtks2VKcSRElKOnFuCekw8jv3koYstu/1zCEg56GqtgZDEHck6XWo3ZFpUhpp5rOtaCQ2Y4vCCiZK5RQxaWfo41vwDxSp5XDC1+Dy672Gwn+9wpUWmTk6TncZmFtzzNbSlhinq5reCWzVmXA2aTAoSumbCNrHnGhVPqtlyLrLThTXK0g7exjZWxZ3cpnzvzsJIYquQgrxNsZhNmoUJABKoHwkCDC4UVRUBioOhnObfCBoNewRxT1e5ujKXHsnOZO6/fvI2ae35EewbEn7FM8jPcW2jKjPLEjBu0dszKfNyzQIDAQAB"
+}
