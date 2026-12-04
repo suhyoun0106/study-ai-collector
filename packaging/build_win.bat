@@ -11,6 +11,8 @@ python -m PyInstaller ^
   --name "StudyAICollector-Windows" ^
   --paths "src\collector" ^
   --add-data "src\collector\collector_config.json;." ^
+  --collect-data "certifi" ^
+  --hidden-import "certifi" ^
   --hidden-import "pystray" ^
   --hidden-import "PIL" ^
   --hidden-import "psutil" ^
