@@ -1,13 +1,13 @@
 """
-공부시간 측정 AI 앱 (v2) — 종료 설문용 다목적 창(6분류×10종=60종) 및 1~5분 순수 무입력 자동 추출기
+공부시간 측정 AI 앱 (v2) — 종료 설문용 다목적 창(6분류×10종=60종) 및 30초~5분 순수 무입력 자동 추출기
 
 명세 기준: docs/03_2_데이터_수집기.md §3-4
   1) 일반 앱은 `bundle_id / app_name` 단위로, 웹 브라우저는 `url_domain + url_path_depth1`
      (미수집 환경에서는 탭 제목 접미사) 단위로 쪼개어 체류 시간을 합산합니다.
   2) 명백한 본업/준비/딴짓 창은 자동 패스하고, 다목적 사전(60종) 및 미등록(UNKNOWN) 창 중
      체류시간 상위 최대 3개만 앱별 맞춤 선택지와 함께 반환합니다.
-  3) 무입력 구간은 `60~300초(1~5분)` 범위에서 AI 응답 대기(Enter 직후)·터미널/CPU 연산 대기·
-     전면 영상 시청 구간을 자동 제외한 뒤 최신순 최대 3개를 반환합니다.
+  3) 무입력 구간은 `30~300초(30초~5분)` 범위에서 AI 응답 대기(클릭·Enter 전송 직후, 타 앱 전환/커서 대기 포함)·
+     터미널/CPU 연산 대기·전면 영상 시청 구간을 자동 제외한 뒤 최신순 최대 3개를 반환합니다.
 """
 
 from __future__ import annotations
@@ -220,6 +220,7 @@ CATEGORY_OPTIONS: dict[str, list[tuple[str, str]]] = {
     "VIDEO_STREAM": [
         ("🎧 강의·수업·세미나 수강", "C7"),
         ("🔎 과제·개발 참고용 짧은 확인", "C5"),
+        ("🎵 BGM·노동요·백색소음 재생", "BGM_AUDIO"),
         ("🍿 휴식·재미용 영상 시청", "D6"),
     ],
     "ALL_IN_ONE_DOC": [
@@ -329,7 +330,7 @@ DESKTOP_AMBIGUOUS_RULES: tuple[tuple[tuple[str, ...], str, str], ...] = (
     (("com.microsoft.onenote", "onenote"), "ALL_IN_ONE_DOC", "📝"),
     (("com.timebase.goodnotesmac", "goodnotes", "com.gingerlabs.notabilitymac", "notability"), "ALL_IN_ONE_DOC", "📝"),
     (("com.lukilabs.lukiapp", "craft", "net.shinyfrog.bear", "bear"), "ALL_IN_ONE_DOC", "📝"),
-    (("com.iconfactory.tot", "tot", "com.apple.textedit", "텍스트 편집기", "textedit"), "ALL_IN_ONE_DOC", "📝"),
+    (("com.iconfactory.tot", "tot", "com.apple.textedit", "텍스트 편집기", "textedit", "notepad.exe", "notepad", "메모장"), "ALL_IN_ONE_DOC", "📝"),
     (("com.electron.logseq", "logseq", "com.getupnote.desktop", "upnote", "evernote"), "ALL_IN_ONE_DOC", "📝"),
     # 3. AI 결합형 IDE·터미널 앱
     (("com.google.antigravity", "antigravity"), "HYBRID_AI_IDE", "🤖"),
@@ -594,17 +595,18 @@ def extract_survey_idle_gaps(
     start_mono_ns: int = 0,
 ) -> list[dict[str, Any]]:
     """
-    `60~300초(1~5분)` 무입력 구간 중 AI 생성 대기(Enter 직후)·시스템/터미널 연산 대기·
-    전면 영상 재생 구간을 자동 제외한 뒤 최신순 최대 3개를 반환합니다. (다중 청크 지원)
+    `30~300초(30초~5분)` 무입력 구간 중 AI 생성 대기(클릭·Enter 전송 직후, 타 앱 커서 대기 포함)·
+    시스템/터미널 연산 대기·전면 영상 재생 구간을 자동 제외한 뒤 최신순 최대 3개를 반환합니다. (다중 청크 지원)
     """
     dirs = chunk_dirs if chunk_dirs else [session_dir]
 
-    enter_ns_list: list[int] = []
+    send_action_ns_list: list[int] = []
     win_snaps: list[tuple[int, str, str, str]] = []
     tel_snaps: list[tuple[int, float, float, float, int, int]] = []
 
     for d in dirs:
         kb_csv = os.path.join(d, "1_keyboard_events.csv")
+        ms_csv = os.path.join(d, "2_mouse_events.csv")
         win_csv = os.path.join(d, "3_window_context.csv")
         tel_csv = os.path.join(d, "4_system_telemetry.csv")
 
@@ -620,7 +622,16 @@ def extract_survey_idle_gaps(
                                 mod = int(r.get("modifier_flags") or 0)
                                 shift_only = bool(mod & 0x00020000) and not bool(mod & 0x00100000)
                             if not shift_only:
-                                enter_ns_list.append(int(r.get("timestamp_ns") or 0))
+                                send_action_ns_list.append(int(r.get("timestamp_ns") or 0))
+            except Exception:
+                pass
+
+        if os.path.isfile(ms_csv):
+            try:
+                with open(ms_csv, "r", encoding="utf-8-sig", newline="") as f:
+                    for r in csv.DictReader(f):
+                        if r.get("event_type") in {"left_down", "left_up"}:
+                            send_action_ns_list.append(int(r.get("timestamp_ns") or 0))
             except Exception:
                 pass
 
@@ -656,7 +667,7 @@ def extract_survey_idle_gaps(
             except Exception:
                 pass
 
-    enter_ns_list.sort()
+    send_action_ns_list.sort()
     win_snaps.sort(key=lambda x: x[0])
     tel_snaps.sort(key=lambda x: x[0])
     if start_mono_ns > 0:
@@ -672,11 +683,19 @@ def extract_survey_idle_gaps(
                 break
         return best_app, best_dom, best_title
 
+    # AI 앱/웹 활성 상태에서 발생한 클릭·Enter 전송 시각 추출 (전송 직후 Tot 등 타 앱으로 넘어가 대기하는 경우 포함)
+    ai_send_ns_list: list[int] = []
+    for act_ns in send_action_ns_list:
+        a_app, a_dom, a_title = _window_at(act_ns, "", "")
+        a_ctx = f"{a_app} {a_dom} {a_title}".lower()
+        if any(ai_kw in a_ctx for ai_kw in AI_CONTEXT_HINTS):
+            ai_send_ns_list.append(act_ns)
+
     filtered_idles: list[dict[str, Any]] = []
     for g in raw_idle_gaps:
         dur = float(g.get("duration_sec") or 0.0)
-        # 정확히 1~5분(60~300초) 범위만 추출
-        if not (60.0 <= dur <= 300.0):
+        # 정확히 30초~5분(30~300초) 범위만 추출 (30초 미만은 진행 중 행동에 흡수, 5분 초과는 자리이탈)
+        if not (30.0 <= dur <= 300.0):
             continue
 
         s_ns = int(g.get("start_mono_ns") or 0)
@@ -686,9 +705,8 @@ def extract_survey_idle_gaps(
         )
         probe_ctx = f"{app_at} {dom_at} {title_at}".lower()
 
-        # 제외 1: AI 창/웹에서 직전 12초 내 Enter 전송 후 대기 (C9 AI 출력 대기)
-        is_ai_ctx = any(ai_kw in probe_ctx for ai_kw in AI_CONTEXT_HINTS)
-        if is_ai_ctx and any((s_ns - 12_000_000_000) <= en <= (s_ns + 1_000_000_000) for en in enter_ns_list):
+        # 제외 1: AI 창/웹에서 직전 15초 내 클릭·Enter 전송 후 대기 (전송 직후 Tot 등 타 앱에 커서 올리고 대기하는 C9 포함)
+        if any((s_ns - 15_000_000_000) <= en <= (s_ns + 1_000_000_000) for en in ai_send_ns_list):
             continue
 
         # 구간 내 텔레메트리 슬라이스 확인
@@ -716,7 +734,7 @@ def extract_survey_idle_gaps(
         enriched["window_title"] = title_at
         filtered_idles.append(enriched)
 
-    # 북마크 + 순수 1~5분 무입력 결합 후 최신순(start_mono_ns 내림차순) 최대 3개 선택
+    # 북마크 + 순수 30초~5분 무입력 결합 후 최신순(start_mono_ns 내림차순) 최대 3개 선택
     combined = list(bookmarks) + filtered_idles
     combined.sort(key=lambda x: int(x.get("start_mono_ns") or 0), reverse=True)
     return combined[:max_items]

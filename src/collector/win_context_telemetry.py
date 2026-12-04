@@ -37,6 +37,8 @@ import sys
 import time
 from typing import Any
 
+from schema_v2 import truncate_title_for_privacy
+
 IS_WINDOWS = sys.platform == "win32"
 
 MASKED_PRIVATE_APPS = {
@@ -105,13 +107,15 @@ TERMINAL_EXES = {
 }
 
 TITLE_DOMAIN_HINTS: list[tuple[tuple[str, ...], str, str]] = [
+    # 검색 결과 페이지 우선 매칭 ("유튜브 - Google 검색" 등이 youtube.com으로 오인식되는 것 방지)
+    (("google 검색", "google search", " - google"), "google.com", "/search"),
+    (("naver 통합검색", "네이버 통합검색", " : 네이버 검색"), "search.naver.com", "/search"),
     (("youtube shorts", "#shorts"), "youtube.com", "/shorts"),
     (("youtube", "유튜브"), "youtube.com", "/watch"),
     (("chatgpt",), "chatgpt.com", ""),
     (("claude",), "claude.ai", ""),
     (("gemini",), "gemini.google.com", ""),
     (("perplexity",), "perplexity.ai", ""),
-    (("google 검색", "google search", " - google"), "google.com", "/search"),
     (("google docs", "google 문서"), "docs.google.com", "/document"),
     (("google slides", "google 프레젠테이션"), "docs.google.com", "/presentation"),
     (("google sheets", "google 스프레드시트"), "docs.google.com", "/spreadsheets"),
@@ -128,6 +132,18 @@ TITLE_DOMAIN_HINTS: list[tuple[tuple[str, ...], str, str]] = [
     (("무신사", "musinsa"), "musinsa.com", ""),
     (("올리브영", "oliveyoung"), "oliveyoung.co.kr", ""),
 ]
+
+# 창 제목에서 실제 파일 확장자로 인정할 화이트리스트 (URL 도메인 'www.google.com', 'news.kbs.co.kr' 오인식 차단)
+VALID_DOC_EXTENSIONS = {
+    ".py", ".ipynb", ".js", ".jsx", ".ts", ".tsx", ".html", ".css", ".scss",
+    ".json", ".yaml", ".yml", ".toml", ".xml", ".csv", ".tsv", ".sql", ".sh",
+    ".zsh", ".bash", ".bat", ".ps1", ".c", ".cpp", ".cc", ".h", ".hpp", ".rs",
+    ".go", ".java", ".kt", ".swift", ".rb", ".php", ".r", ".jl", ".lua", ".dart",
+    ".md", ".txt", ".rtf", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt",
+    ".pptx", ".hwp", ".hwpx", ".tex", ".bib", ".png", ".jpg", ".jpeg", ".gif",
+    ".svg", ".webp", ".psd", ".ai", ".fig", ".mp4", ".mov", ".mp3", ".wav",
+    ".zip", ".tar", ".gz", ".log",
+}
 
 
 # =====================================================================
@@ -467,10 +483,16 @@ class WinNativeContextAndTelemetry:
     def _extract_doc_ext_and_edited(self, raw_title: str) -> tuple[str, int]:
         t = raw_title.strip()
         edited = 1 if (t.startswith("*") or t.startswith("●") or " • " in t or t.endswith("*")) else 0
-        m = re.search(r"\.([a-zA-Z0-9]{1,6})\b", t)
-        ext = m.group(1).lower() if m else ""
-        if ext in {"com", "kr", "org", "net", "io", "ai", "edu"}:
-            ext = ""
+        # URL이 포함된 브라우저 로딩/권한 팝업 제목에서 도메인 조각(.google, .kbs 등)이 확장자로 오인식되는 것을 차단
+        t_low = t.lower()
+        if "http://" in t_low or "https://" in t_low or "www." in t_low:
+            return ("", edited)
+        ext = ""
+        for m in re.finditer(r"(\.[a-zA-Z0-9]{1,6})\b", t):
+            cand = m.group(1).lower()
+            if cand in VALID_DOC_EXTENSIONS:
+                ext = cand
+                break
         return (ext, edited)
 
     def _sanitize_window_title(
@@ -484,7 +506,8 @@ class WinNativeContextAndTelemetry:
         for priv in MASKED_PRIVATE_APPS:
             if priv in check_str:
                 return f"[Masked:{app_name}]"
-        return raw_title.replace("\n", " ").replace("\r", " ").strip()[:180]
+        # 개인정보 최소화: 영어 20자 / 한글 10자 분량만 보존 (도메인·확장자 추론은 원본 제목으로 선계산됨)
+        return truncate_title_for_privacy(raw_title)
 
     def refresh_main_thread_ui_state(self, now_m: float) -> None:
         if not IS_WINDOWS:
@@ -519,13 +542,44 @@ class WinNativeContextAndTelemetry:
         self.user32.EnumWindows(WNDENUMPROC(_enum_cb), 0)
         self._cached_zstack_json = json.dumps(z_list, separators=(",", ":"))
 
-        sw = self.user32.GetSystemMetrics(0)
-        sh = self.user32.GetSystemMetrics(1)
-        vw = self.user32.GetSystemMetrics(78) or sw
-        vh = self.user32.GetSystemMetrics(79) or sh
-        self._cached_displays_json = json.dumps(
-            [{"w": sw, "h": sh, "vw": vw, "vh": vh}], separators=(",", ":")
-        )
+        # EnumDisplayMonitors로 개별 모니터(1~N대) 좌표·해상도·주모니터 여부 전수 수집 (macOS displays_json 규격 통일)
+        disp_list: list[dict[str, Any]] = []
+        try:
+            MONENUMPROC = ctypes.WINFUNCTYPE(c_int, c_void_p, c_void_p, POINTER(RECT), c_size_t)
+
+            def _mon_cb(hmon: int, _hdc: int, _lprc: Any, _data: int) -> int:
+                mi = MONITORINFO()
+                mi.cbSize = sizeof(MONITORINFO)
+                if self.user32.GetMonitorInfoW(c_void_p(hmon), byref(mi)):
+                    mx = int(mi.rcMonitor.left)
+                    my = int(mi.rcMonitor.top)
+                    mw = max(0, int(mi.rcMonitor.right - mi.rcMonitor.left))
+                    mh = max(0, int(mi.rcMonitor.bottom - mi.rcMonitor.top))
+                    is_main = 1 if (mi.dwFlags & 1) else 0
+                    disp_list.append(
+                        {
+                            "id": len(disp_list) + 1,
+                            "x": mx,
+                            "y": my,
+                            "w": mw,
+                            "h": mh,
+                            "main": is_main,
+                        }
+                    )
+                return 1
+
+            self.user32.EnumDisplayMonitors(None, None, MONENUMPROC(_mon_cb), 0)
+        except Exception:
+            disp_list = []
+
+        if disp_list:
+            self._cached_displays_json = json.dumps(disp_list, separators=(",", ":"))
+        else:
+            sw = self.user32.GetSystemMetrics(0)
+            sh = self.user32.GetSystemMetrics(1)
+            self._cached_displays_json = json.dumps(
+                [{"id": 1, "x": 0, "y": 0, "w": sw, "h": sh, "main": 1}], separators=(",", ":")
+            )
 
     def _refresh_process_ecosystem(self) -> None:
         """선택적 psutil 또는 Win32 프로세스 스냅샷으로 보안앱·Docker·디스크·네트워크 지표를 갱신합니다."""
@@ -621,7 +675,11 @@ class WinNativeContextAndTelemetry:
         popup = int(self.user32.GetWindow(c_void_p(hwnd), 6) or 0) if hwnd else 0
         has_modal = 1 if (popup and popup != hwnd) else 0
         is_elev = self._check_pid_elevated(pid)
-        is_launcher = 1 if app_id in {"startmenuexperiencehost.exe", "searchhost.exe", "powertoys.powerlauncher.exe"} else 0
+        is_launcher = (
+            1
+            if app_id in {"startmenuexperiencehost.exe", "searchhost.exe", "searchui.exe", "powertoys.powerlauncher.exe"}
+            else 0
+        )
 
         uac_sec, _ = self._is_uac_or_locked_desktop()
         ui_subrole = "AXSecureTextField" if (uac_sec or self._banking_sec_active) else ""

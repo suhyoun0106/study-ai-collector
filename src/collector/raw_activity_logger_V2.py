@@ -5,7 +5,7 @@
 특징:
   1) 4개 시계열 CSV(키보드 12컬럼, 마우스 20컬럼, 활성창·탭·Z스택 30컬럼, 시스템 동적 상태 37컬럼 = 총 99컬럼)
      + 세션 메타/회고 JSON(0_session_meta.json) 순수 로우데이터 수집
-  2) 보기 선택형 시작/종료 설문 팝업 포함 (다목적 창 Top 3 · 1~5분 순수 무입력 최신 3건 원클릭 라벨링)
+  2) 보기 선택형 시작/종료 설문 팝업 포함 (다목적 창 Top 3 · 30초~5분 순수 무입력 최신 3건 원클릭 라벨링)
   3) 이벤트 드리븐(CGEventTap 읽기 전용) + 메모리 배치 플러시로 CPU 점유율 1% 미만 유지
      (권한 미허용 환경에서도 죽지 않고 하드웨어 상태 폴링 엔진으로 자동 폴백)
 
@@ -64,7 +64,7 @@ from session_survey_ui import (
 )
 
 RAW_DATA_ROOT = os.path.join(PROJECT_ROOT, "data", "raw")
-IDLE_GAP_THRESHOLD_SEC = 25.0  # 종료 후 Q6 역질문 대상 최소 무입력 시간(초)
+IDLE_GAP_THRESHOLD_SEC = 30.0  # 종료 후 Q6 역질문 대상 최소 무입력 시간(초, 30초 미만은 흡수)
 TELEMETRY_INTERVAL_SEC = 2.5   # 내부 동적 텔레메트리 스냅샷 주기(초)
 WINDOW_CHECK_INTERVAL_SEC = 0.25  # 창/탭/Z-Order 변동 감지 주기(초)
 

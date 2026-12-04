@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Focus Analysis API 중간발표</title>
+<style>
+  @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css');
+  
+  :root {
+    --bg-color: #ffffff;
+    --text-main: #1a1a1a;
+    --text-muted: #555555;
+    --point-color: #2563eb;
+    --point-light: #eff6ff;
+    --border-color: #e5e7eb;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Pretendard', sans-serif;
+    background-color: #f3f4f6;
+    color: var(--text-main);
+    display: flex; justify-content: center; align-items: center;
+    height: 100vh; overflow: hidden;
+  }
+
+  .presentation-container {
+    width: 1280px; height: 720px;
+    background-color: var(--bg-color);
+    box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+    position: relative; overflow: hidden;
+    display: flex; flex-direction: column;
+  }
+
+  .slide {
+    position: absolute; top: 0; left: 0;
+    width: 100%; height: 100%;
+    padding: 60px 80px;
+    opacity: 0; transition: opacity 0.4s ease-in-out;
+    pointer-events: none;
+    display: flex; flex-direction: column;
+  }
+  .slide.active { opacity: 1; pointer-events: auto; }
+
+  /* Title Slide */
+  .title-slide { justify-content: center; align-items: center; text-align: center; }
+  .title-slide h2 { font-size: 1.8rem; font-weight: 500; color: var(--point-color); margin-bottom: 20px; }
+  .title-slide h1 { font-size: 3.5rem; font-weight: 800; color: var(--text-main); margin-bottom: 60px; line-height: 1.3; }
+  .title-slide .presenter { font-size: 1.4rem; color: var(--text-muted); }
+
+  /* Content Slides */
+  .slide-header { border-bottom: 3px solid var(--point-color); padding-bottom: 15px; margin-bottom: 40px; }
+  .slide-header h2 { font-size: 2.2rem; font-weight: 700; color: var(--text-main); }
+  .slide-content { flex: 1; font-size: 1.3rem; line-height: 1.6; color: var(--text-main); }
+  
+  ul { list-style-type: none; }
+  ul li { position: relative; padding-left: 25px; margin-bottom: 18px; }
+  ul li::before {
+    content: "•"; color: var(--point-color); font-weight: bold;
+    position: absolute; left: 0; top: -2px; font-size: 1.5rem;
+  }
+  ul li ul { margin-top: 10px; margin-bottom: 10px; }
+  ul li ul li { font-size: 1.15rem; color: var(--text-muted); margin-bottom: 10px; }
+  ul li ul li::before { content: "-"; font-size: 1.2rem; top: 0; }
+  
+  strong { color: var(--point-color); }
+  .highlight-box {
+    background-color: var(--point-light);
+    border-left: 4px solid var(--point-color);
+    padding: 20px; border-radius: 4px; margin-bottom: 20px;
+  }
+
+  /* Tables */
+  table { width: 100%; border-collapse: collapse; margin-top: 20px; font-size: 1.1rem; }
+  th, td { border: 1px solid var(--border-color); padding: 12px 16px; text-align: center; }
+  th { background-color: var(--point-light); font-weight: 700; color: var(--point-color); }
+  .table-small { font-size: 1rem; }
+  .table-small th, .table-small td { padding: 10px 12px; }
+
+  /* Layout */
+  .col-2 { display: flex; gap: 40px; height: 100%; }
+  .col { flex: 1; }
+
+  /* Navigation */
+  .nav-controls { position: absolute; bottom: 20px; right: 30px; display: flex; gap: 15px; z-index: 100; }
+  .nav-btn {
+    background: #fff; border: 1px solid var(--border-color); color: var(--text-main);
+    width: 40px; height: 40px; border-radius: 50%; cursor: pointer;
+    font-size: 1.2rem; display: flex; justify-content: center; align-items: center;
+    box-shadow: 0 2px 5px rgba(0,0,0,0.05); transition: all 0.2s;
+  }
+  .nav-btn:hover { background: var(--point-light); color: var(--point-color); }
+  .slide-number { position: absolute; bottom: 25px; left: 40px; font-size: 1rem; color: #999; }
+</style>
+</head>
+<body>
+
+<div class="presentation-container">
+  
+  <!-- Slide 1: Title -->
+  <div class="slide title-slide active">
+    <h2>키보드·마우스 입력패턴으로 읽는 PC 집중도 분석 AI</h2>
+    <h1>Focus Analysis API<br>중간발표</h1>
+    <div class="presenter">컴퓨터공학과 2625408 한수현</div>
+  </div>
+
+  <!-- Slide 2: 개요 -->
+  <div class="slide">
+    <div class="slide-header"><h2>1. 문제상황, 프로젝트 개요 및 확장성</h2></div>
+    <div class="slide-content col-2">
+      <div class="col">
+        <div class="highlight-box">
+          <strong>문제상황 및 개요</strong><br>
+          카메라 감시 부담과, 창 이름만으로 '가짜 공부'를 판별하지 못하는 기존 타이머의 한계 극복
+        </div>
+        <ul>
+          <li><strong>핵심 아이디어:</strong> 키보드·마우스 역학과 시스템 맥락만 활용해 22종 활동 유형과 집중도(0~100점) 판별</li>
+          <li><strong>보안:</strong> 원본 글자 및 화면 캡처 0% 수집</li>
+        </ul>
+      </div>
+      <div class="col">
+        <div class="highlight-box">
+          <strong>외부 서비스와 연계 가능한 확장성</strong><br>
+          측정된 인지 상태를 타사 앱의 트리거로 제공
+        </div>
+        <ul>
+          <li><strong>AI 챗봇 연동:</strong> 작업 막힘 패턴 감지 시 먼저 도움 제안</li>
+          <li><strong>메신저 알림 제어:</strong> 초몰입 시 알림을 막고, 생각 매듭 틈에 전달</li>
+          <li><strong>맞춤 환경:</strong> 현재 뇌 피로도에 맞는 난이도의 다음 작업이나 배경음악 추천</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- Slide 3: 선행연구 -->
+  <div class="slide">
+    <div class="slide-header"><h2>2. 과거 연구 한계 및 프로젝트 특징</h2></div>
+    <div class="slide-content">
+      <table>
+        <tr>
+          <th width="20%">구분</th>
+          <th width="40%">접근 방식</th>
+          <th width="40%">핵심 한계점</th>
+        </tr>
+        <tr>
+          <td><strong>기존 상용 앱</strong></td>
+          <td>활성창 카테고리 매핑, 수동 타이머</td>
+          <td>같은 창 내 딴짓 구별 불가, 뇌 피로도 무지</td>
+        </tr>
+        <tr>
+          <td><strong>기존 논문/연구</strong></td>
+          <td>타건·마우스 속도로 피로 유무 단순 판별</td>
+          <td>통제된 연구 수준, 개인 맞춤형 모델 부재</td>
+        </tr>
+      </table>
+      <br>
+      <div class="highlight-box"><strong>✨ 우리 프로젝트의 핵심 특징</strong></div>
+      <ul>
+        <li><strong>미세 패턴 분석:</strong> 똑같은 코드 창이라도 '깊은 고민'과 '멍때림'을 복귀 시 첫 마우스 흔들림으로 분리</li>
+        <li><strong>프라이버시 독해:</strong> URL 열람 없이 스크롤 독해 리듬과 복붙 수렴 여부로 '연구 목적' vs '쇼핑/서핑' 분리</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- Slide 4: 파이프라인 -->
+  <div class="slide">
+    <div class="slide-header"><h2>3. 전체 파이프라인</h2></div>
+    <div class="slide-content">
+      <div style="background:#f8fafc; padding:25px; border-radius:8px; border:1px solid #e2e8f0; text-align:center; font-weight:700; margin-bottom:30px; font-size:1.4rem;">
+        원시 99피처 수집 ➔ 가변 행 전처리 ➔ 다중 문맥 조립 ➔ 2단 AI 라벨링 ➔ 이원화 앙상블
+      </div>
+      <ul>
+        <li><strong>1. 오프라인 수집기:</strong> Mac / Windows 공통 99개 원시 신호 수집</li>
+        <li><strong>2. 가변 전처리 및 맥락 조립:</strong> 활성창 전환 기준 최대 30초 단위 분할 후, 과거 30분과 향후 10분 수렴(미래) 행동을 한 행에 105개 문맥으로 조립</li>
+        <li><strong>3. 2단 AI 라벨링:</strong> 미래 팩트까지 모두 보는 강력한 Teacher로 22종 정답 생성</li>
+        <li><strong>4. 앙상블 학습:</strong> 경량 4MB 트리 학습 후 사후 불가능 마스크 적용</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- Slide 5: 수집 및 전처리 -->
+  <div class="slide">
+    <div class="slide-header"><h2>4. 데이터 수집 및 전처리 세부 과정</h2></div>
+    <div class="slide-content col-2">
+      <div class="col">
+        <div class="highlight-box"><strong>99개 원시 신호 수집</strong></div>
+        <ul>
+          <li><strong>키보드 (12개):</strong> 누름 시간(Hold), 연타 겹침</li>
+          <li><strong>마우스 (20개):</strong> 이동 직진성, 흔들림, 커서 모양</li>
+          <li><strong>활성창 (30개):</strong> 문서 실제 수정 여부, 드래그 양</li>
+          <li><strong>시스템 (37개):</strong> 동적 CPU 부하, 비디오 디코더 상태 (오디오만 있는 BGM과 분리)</li>
+        </ul>
+      </div>
+      <div class="col">
+        <div class="highlight-box"><strong>가변 행 분할 & 다중 맥락 조립</strong></div>
+        <ul>
+          <li><strong>초정밀 분할:</strong> 60초 고정이 아닌, 창이 바뀌는 즉시 4~30초 단위로 칼같이 절단</li>
+          <li><strong>인과관계 조립:</strong> 단일 행에 '직전 1분 타속 회복 여부'와 '5~10분 내 작업창 돌아와 복붙(Cmd+V) 수렴 여부' 팩트 투입</li>
+          <li><strong>P85 정규화:</strong> 개인 타속 편차를 7일치 기준으로 평탄화</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- Slide 6: 데이터 클래스 -->
+  <div class="slide">
+    <div class="slide-header"><h2>5. 22종 모듈형 데이터 클래스</h2></div>
+    <div class="slide-content">
+      <p style="margin-bottom:15px; color:var(--text-muted);">가짜 생산성을 철저히 분리하고 직군 확장이 쉬운 공통 18종 + 확장 4종 모듈</p>
+      <table>
+        <tr>
+          <th width="20%">대분류</th>
+          <th width="15%">수량</th>
+          <th width="65%">핵심 구성 및 판별 단서</th>
+        </tr>
+        <tr>
+          <td><strong>📚 본업·공부</strong></td>
+          <td>13종</td>
+          <td>문서작성, AI협업, 리서치, 정독, <strong>깊은 사고(C8)</strong>, 코딩 4종<br>
+          <span style="font-size:1rem; color:#666;">(※ 타자 0인 정독(Z자 스윕), 즉각 타건하는 고집중 구간 정밀 포착)</span></td>
+        </tr>
+        <tr>
+          <td><strong>🗂️ 작업 준비</strong></td>
+          <td>1종</td>
+          <td>일정·노션 정리, 폴더·창 배치 <strong>(순수 본업 밀도에서 분리)</strong></td>
+        </tr>
+        <tr>
+          <td><strong>🍿 딴짓·이탈</strong></td>
+          <td>8종</td>
+          <td>채팅, 숏폼, 쇼핑/서핑, <strong>무의미 조작(D7)</strong>, <strong>멍때림(D8)</strong><br>
+          <span style="font-size:1rem; color:#666;">(※ 복귀 시 커서 찾기 흔들림, 문서 진전 없는 헛드래그 포착)</span></td>
+        </tr>
+      </table>
+    </div>
+  </div>
+
+  <!-- Slide 7: 라벨링 -->
+  <div class="slide">
+    <div class="slide-header"><h2>6. 2단 하이브리드 AI 라벨링</h2></div>
+    <div class="slide-content">
+      <div class="highlight-box">
+        실전 앱은 창 제목/도메인을 못 보지만, <strong>학습용 Teacher는 모든 문맥과 미래 팩트를 열람해 100% 정답지를 구축</strong>
+      </div>
+      <ul>
+        <li><strong>Step 1: 파이썬 정밀 규칙 매핑 (전체 70~80%)</strong>
+          <ul>
+            <li>도메인·활성창·물리 조합이 명확한 주력 구간 즉시 확정 (가중치 1.0)</li>
+            <li>토큰 비용 0 소모로 대량 데이터 고속 처리</li>
+          </ul>
+        </li>
+        <li><strong>Step 2: LLM 초압축 문맥 판독 (경계 20~30%)</strong>
+          <ul>
+            <li>애매한 경계 구간만 1줄(40토큰)로 요약하여 AI가 문맥 유추</li>
+            <li>과도기 행에는 <strong>0.2 완충 가중치</strong>를 주어 과적합 방지 및 사각지대 제거</li>
+          </ul>
+        </li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- Slide 8: 앙상블 -->
+  <div class="slide">
+    <div class="slide-header"><h2>7. 부스팅 결정트리 앙상블 (LightGBM)</h2></div>
+    <div class="slide-content col-2">
+      <div class="col">
+        <div class="highlight-box"><strong>초경량 투트랙 앙상블</strong></div>
+        <ul>
+          <li><strong>부하 제로:</strong> 수백 개 트리가 오차를 보완하는 구조. 합산 ~4MB, CPU 점유 0.1% 미만</li>
+          <li><strong>이원화 구조:</strong>
+            <ul>
+              <li><strong>Model_Live:</strong> 과거+현재만 보고 즉각 반응 API</li>
+              <li><strong>Model_Final:</strong> 미래 10분 수렴 행동까지 보고 최종 사후 확정</li>
+            </ul>
+          </li>
+        </ul>
+      </div>
+      <div class="col">
+        <div class="highlight-box"><strong>사후 불가능 마스크 필터링</strong></div>
+        <ul>
+          <li>분류 후 <strong>논리적 불가능 영역을 강제로 0점 처리</strong></li>
+          <li>비디오 OFF 시 영상 시청 차단, 코딩 창 외에서 조립 코딩 차단</li>
+          <li>단, <strong>멍때림(D8) 및 무의미 조작(D7)</strong>은 공부 창 위에서도 상시 개방해 가짜 공부 검거</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- Slide 9: RL 1 -->
+  <div class="slide">
+    <div class="slide-header"><h2>8. 잔차 강화학습 (1) 구성요소 정의 (MDP)</h2></div>
+    <div class="slide-content">
+      <p style="margin-bottom:15px;">주관적 설문 대신 <strong>'실제 후속 물리 행동'</strong>을 보상으로 삼아 개인화를 달성합니다.</p>
+      <table class="table-small">
+        <tr>
+          <th width="15%">구분</th>
+          <th width="42%">트랙 A: 활동 분류 경계 보정 (Δ_RL)</th>
+          <th width="43%">트랙 B: 코칭 개입 타이밍 최적화 (Policy)</th>
+        </tr>
+        <tr>
+          <td><strong>환경 (Env)</strong></td>
+          <td>사용자 습관 변화 + OS 데스크톱 입력 스트림</td>
+          <td>사용자의 피로/수용성 + 작업 흐름</td>
+        </tr>
+        <tr>
+          <td><strong>상태 (State)</strong></td>
+          <td>Frozen LightGBM 원시 로짓 + <strong>상황 조건 키</strong></td>
+          <td>현재 활동, 최근 15분 집중도 기울기, 타속 지연율</td>
+        </tr>
+        <tr>
+          <td><strong>행동 (Action)</strong></td>
+          <td>22종 클래스 확률 분포 출력 및 1위 판정</td>
+          <td>4종 코칭 중 택1 (무개입, 휴식, Shield, Unblock)</td>
+        </tr>
+        <tr>
+          <td><strong>보상 (Reward)</strong></td>
+          <td><strong>미래 5~10분 1차 물리 팩트 검증기:</strong><br>즉각 타건+저장(Cmd+S) ➔ C8/업무 가점<br>마우스 흔들림+창 이탈 ➔ D8/딴짓 가점</td>
+          <td><strong>개입 후 15~30분 순수 인과 회복량:</strong><br>개입 안 했을 때 대비 실제 집중도·타속 정상화 이득분</td>
+        </tr>
+      </table>
+    </div>
+  </div>
+
+  <!-- Slide 10: RL 2 -->
+  <div class="slide">
+    <div class="slide-header"><h2>9. 잔차 강화학습 (2) 로짓 보정 테이블 업데이트</h2></div>
+    <div class="slide-content">
+      <p style="margin-bottom:10px; font-size:1.15rem;">조건부 잔차 테이블(<code>user_delta_rl.json</code>). Δ 값은 <strong>[-1.50, +1.50]</strong> 내에서만 갱신됩니다.</p>
+      
+      <table class="table-small" style="font-size: 0.95rem;">
+        <tr>
+          <th width="28%">핵심 상황 조건 키</th>
+          <th>C5 (리서치)</th>
+          <th>C8 (고민)</th>
+          <th>D3 (서핑)</th>
+          <th>D8 (멍때림)</th>
+          <th width="35%">해석 (학습된 개인 습관)</th>
+        </tr>
+        <tr>
+          <td style="text-align:left;">IDE | 직전본업 O | 무입력</td>
+          <td>0.00</td>
+          <td><strong>+0.58</strong></td>
+          <td>0.00</td>
+          <td><strong>-0.58</strong></td>
+          <td style="text-align:left; color:#444;">코딩 중 멈추면 주로 종이 필기 및 설계</td>
+        </tr>
+        <tr>
+          <td style="text-align:left;">DOC | 직전본업 O | 무입력</td>
+          <td>0.00</td>
+          <td><strong>+0.35</strong></td>
+          <td>0.00</td>
+          <td><strong>-0.35</strong></td>
+          <td style="text-align:left; color:#444;">문서 작성 중 멈춤도 주로 문장 구상</td>
+        </tr>
+        <tr>
+          <td style="text-align:left;">BROWSER | 직전본업 O | 무입력</td>
+          <td>0.00</td>
+          <td><strong>-0.42</strong></td>
+          <td>0.00</td>
+          <td><strong>+0.42</strong></td>
+          <td style="text-align:left; color:#444;">웹 브라우저 켜고 멈추면 주로 스마트폰 눈팅</td>
+        </tr>
+        <tr>
+          <td style="text-align:left;">BROWSER | 직전본업 O | 저타수</td>
+          <td><strong>+0.40</strong></td>
+          <td>0.00</td>
+          <td><strong>-0.58</strong></td>
+          <td>0.00</td>
+          <td style="text-align:left; color:#444;">공부 맥락 속 저타수 브라우저는 논문 리서치</td>
+        </tr>
+        <tr>
+          <td style="text-align:left;">BROWSER | 직전본업 X | 저타수</td>
+          <td><strong>-0.32</strong></td>
+          <td>0.00</td>
+          <td><strong>+0.32</strong></td>
+          <td>0.00</td>
+          <td style="text-align:left; color:#444;">공부 전 켠 브라우저는 주로 커뮤니티/뉴스/쇼핑</td>
+        </tr>
+      </table>
+      
+      <div style="margin-top:15px; font-size:1.05rem; background:#eff6ff; padding:15px; border-radius:5px;">
+        <strong>학습 원리:</strong> 트리를 재학습하지 않고, 기존 Base 점수에 위 표의 조건별 잔차 값을 합산합니다. 99% 확실한 물리 행동은 뒤집지 않으며, 사람마다 갈리는 50:50 충돌 경계만 개인화하여 억울한 오판을 완벽히 교정합니다.
+      </div>
+    </div>
+  </div>
+
+  <div class="slide-number"><span id="curr-slide">1</span> / 10</div>
+  <div class="nav-controls">
+    <button class="nav-btn" onclick="prevSlide()">❮</button>
+    <button class="nav-btn" onclick="nextSlide()">❯</button>
+  </div>
+
+</div>
+
+<script>
+  let currentSlide = 0;
+  const slides = document.querySelectorAll('.slide');
+  const slideCounter = document.getElementById('curr-slide');
+
+  function showSlide(index) {
+    slides.forEach((s, i) => {
+      if(i === index) s.classList.add('active');
+      else s.classList.remove('active');
+    });
+    slideCounter.innerText = index + 1;
+  }
+
+  function nextSlide() {
+    if (currentSlide < slides.length - 1) {
+      currentSlide++;
+      showSlide(currentSlide);
+    }
+  }
+
+  function prevSlide() {
+    if (currentSlide > 0) {
+      currentSlide--;
+      showSlide(currentSlide);
+    }
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight' || e.key === ' ') nextSlide();
+    if (e.key === 'ArrowLeft') prevSlide();
+  });
+</script>
+
+</body>
+</html>

@@ -39,6 +39,8 @@ import time
 from typing import Any
 from urllib.parse import unquote, urlparse
 
+from schema_v2 import truncate_title_for_privacy
+
 
 # =====================================================================
 # C 구조체 정의 (macOS arm64 / x86_64 호환)
@@ -1328,7 +1330,8 @@ class MacNativeContextAndTelemetry:
         for priv in MASKED_PRIVATE_APPS:
             if priv in check_str:
                 return f"[Masked:{app_name}]"
-        return title.replace("\n", " ").replace("\r", " ").strip()[:180]
+        # 개인정보 최소화: 영어 20자 / 한글 10자 분량만 보존
+        return truncate_title_for_privacy(title)
 
     # =================================================================
     # 4_system_telemetry.csv (37컬럼) 스냅샷 생성

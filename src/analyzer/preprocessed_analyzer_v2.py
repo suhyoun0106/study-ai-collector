@@ -58,12 +58,28 @@ def analyze_stage1_dataset_health(rows: list[dict[str, str]], headers: list[str]
     app_groups = Counter(r.get("app_group_tag", "UNKNOWN") for r in rows)
     gate_cnt = sum(1 for r in rows if r.get("gate_long_offline_idle") == "1")
     hop_cnt = sum(1 for r in rows if r.get("is_window_hopping_segment") == "1")
-    q6_cnt = sum(1 for r in rows if (r.get("q6_gap_label") or "").strip())
+    non_hop_durs = [
+        float(r.get("segment_duration_sec") or 0.0)
+        for r in rows
+        if r.get("is_window_hopping_segment") != "1"
+    ]
+    over_30s_cnt = sum(1 for d in non_hop_durs if d > 30.05)
+    idle_30_300_cnt = sum(
+        1 for r in rows if 30.0 <= float(r.get("total_idle_run_sec") or 0.0) <= 300.0
+    )
+    q6_cnt = sum(
+        1
+        for r in rows
+        if (r.get("teacher_gap_label") or r.get("q6_gap_label") or "").strip()
+    )
 
     return {
         "total_sessions": len(sessions),
         "total_segments": len(rows),
         "total_columns": len(headers),
+        "max_non_hop_dur_sec": round(max(non_hop_durs, default=0.0), 2),
+        "over_30s_non_hop_segments": over_30s_cnt,
+        "idle_30s_to_5m_segments": idle_30_300_cnt,
         "gate_offline_segments": gate_cnt,
         "window_hopping_segments": hop_cnt,
         "q6_labeled_segments": q6_cnt,
@@ -110,8 +126,9 @@ def main() -> None:
     print("=" * 68)
     print(f"• 입력 파일       : {args.csv_path}")
     print(f"• 총 세션 수      : {summary['total_sessions']}개")
-    print(f"• 총 세그먼트(행) : {summary['total_segments']}행")
+    print(f"• 총 세그먼트(행) : {summary['total_segments']}행 (일반 행 최대 길이: {summary['max_non_hop_dur_sec']}초, >30초 위반: {summary['over_30s_non_hop_segments']}행)")
     print(f"• 총 컬럼(피처)   : {summary['total_columns']}개")
+    print(f"• 중기 무입력 행  : {summary['idle_30s_to_5m_segments']}행 (30초~5분 무입력 추적 대상)")
     print(f"• 앞단 게이트 분리: {summary['gate_offline_segments']}행 (5분+ 무입력 & 부하·오디오 OFF)")
     print(f"• 창 표류(Hopping): {summary['window_hopping_segments']}행 (≤3초 연속 3회+ 창 전환)")
     print(f"• Q6 라벨 매칭 행 : {summary['q6_labeled_segments']}행")

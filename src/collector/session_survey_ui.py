@@ -1,12 +1,14 @@
 """
-공부시간 측정 AI 앱 (v2) — 8대 보기 선택형 설문 팝업 UI (시작 전 4문항 + 종료 후 4문항)
-메인 수집 프로세스에 GUI 스레드/Dock 아이콘 간섭을 주지 않도록 독립 서브프로세스로 실행되며,
-GUI 사용이 불가능한 환경(--no-gui)에서는 터미널 번호 선택 메뉴로 자동 전환됩니다.
+공부시간 측정 AI 앱 (v2) — 설문 팝업 UI 모듈
+  1) 행동 전 설문 (데이터 수집 시작 직후 팝업)
+  2) 20분 주기 집중도 미니 체크 팝업 (과거 20분 집중도 1클릭 기록 · 타이핑 오입력 방지 · 미응답 자동 닫힘)
+  3) 행동 완료(종료) 설문 (20분마다 선택한 집중도 내역이 시간순으로 미리 채워져 나오며 자유롭게 수정 가능)
 """
 
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timedelta
 import json
 import os
 import subprocess
@@ -64,7 +66,7 @@ TASK_TO_CATEGORY: dict[str, str] = {
     item: cat for _grp_label, cat, items in PLANNED_TASK_GROUPS for item in items
 }
 
-OFFLINE_PARALLEL_LABEL = "✍️ 종이책·노트·아이패드 병행"
+OFFLINE_PARALLEL_LABEL = "✍️ 종이책·노트·아이패드 병행 + 오프라인 작업"
 OFFLINE_NONE_LABEL = "없음 (PC 단독)"
 
 Q4_PRE_COND_OPTIONS = [
@@ -74,7 +76,7 @@ Q4_PRE_COND_OPTIONS = [
     "🤯 이미 지침·과부하",
 ]
 
-# (단축 버튼명, 인덱스 요약 호환 문자열, 점수)
+# (단축 버튼명, 인덱스 요약 호환 문자열, 5점 척도 점수)
 FOCUS_STAGE_CHOICES: list[tuple[str, str, int]] = [
     ("🚀 초몰입", "5. 🚀 초몰입 (90~100%)", 5),
     ("🌊 안정적 집중", "4. 🌊 안정적 집중 (75~89%)", 4),
@@ -106,31 +108,51 @@ MEMO_BEHAVIOR_EXAMPLE_TEXT = (
 )
 
 DURATION_PRESETS = [
-    ("15분", 15.0),
-    ("30분", 30.0),
+    ("20분", 20.0),
+    ("40분", 40.0),
     ("50분", 50.0),
     ("1시간", 60.0),
+    ("5시간", 300.0),
 ]
+
+FOCUS_CHECKIN_INTERVAL_MIN = 20
 
 _UI_STATE_PATH = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..", "data", "raw", ".collector_ui_state.json")
 )
 
 
-def _load_sticky_offline_flag() -> bool:
+def _get_safe_ui_state_path() -> str:
+    if sys.platform == "darwin":
+        base = os.path.expanduser("~/Library/Application Support/StudyAILogger")
+    elif sys.platform == "win32":
+        local_app = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~\\AppData\\Local")
+        base = os.path.join(local_app, "StudyAILogger")
+    else:
+        base = os.path.expanduser("~/.study_ai_logger")
     try:
-        if os.path.isfile(_UI_STATE_PATH):
-            with open(_UI_STATE_PATH, "r", encoding="utf-8") as f:
-                return bool(json.load(f).get("offline_parallel", False))
+        os.makedirs(base, exist_ok=True)
+        return os.path.join(base, "survey_ui_state.json")
     except Exception:
-        pass
+        return _UI_STATE_PATH
+
+
+def _load_sticky_offline_flag() -> bool:
+    for p in (_get_safe_ui_state_path(), _UI_STATE_PATH):
+        try:
+            if os.path.isfile(p):
+                with open(p, "r", encoding="utf-8") as f:
+                    return bool(json.load(f).get("offline_parallel", False))
+        except Exception:
+            pass
     return False
 
 
 def _save_sticky_offline_flag(flag: bool) -> None:
+    p = _get_safe_ui_state_path()
     try:
-        os.makedirs(os.path.dirname(_UI_STATE_PATH), exist_ok=True)
-        with open(_UI_STATE_PATH, "w", encoding="utf-8") as f:
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
             json.dump({"offline_parallel": bool(flag)}, f, ensure_ascii=False)
     except Exception:
         pass
@@ -147,6 +169,54 @@ def derive_session_intent_from_tasks(tasks: list[str]) -> str:
     if only == "Distraction":
         return "🧪 딴짓·대조군 수집 (Distraction)"
     return "📚 공부·본업 몰입 (Study)"
+
+
+def play_20m_checkin_chime(slot_label: str, wall_range: str = "") -> None:
+    """20분 주기 집중도 체크 팝업 시 가벼운 알림음과 OS 배너를 띄웁니다."""
+    if sys.platform == "win32":
+        def _win_soft() -> None:
+            try:
+                import winsound
+
+                winsound.MessageBeep(winsound.MB_ICONINFORMATION)
+            except Exception:
+                pass
+
+        threading.Thread(target=_win_soft, daemon=True).start()
+        return
+
+    sub_txt = f"{slot_label}" + (f" ({wall_range})" if wall_range else "")
+    script = (
+        f'display notification "방금 지난 20분 동안의 집중도를 클릭해 주세요." '
+        f'with title "⏱️ 20분 집중도 체크" '
+        f'subtitle "{sub_txt}" '
+        f'sound name "Tink"'
+    )
+    try:
+        subprocess.Popen(
+            ["/usr/bin/osascript", "-e", script],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except Exception:
+        pass
+
+    def _chime() -> None:
+        snd = "/System/Library/Sounds/Tink.aiff"
+        if not os.path.exists(snd):
+            snd = "/System/Library/Sounds/Ping.aiff"
+        if os.path.exists(snd):
+            try:
+                subprocess.run(
+                    ["/usr/bin/afplay", snd],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=2.5,
+                )
+            except Exception:
+                pass
+
+    threading.Thread(target=_chime, daemon=True).start()
 
 
 def play_completion_alarm(topic: str, elapsed_min: float, by_timer: bool = True) -> None:
@@ -168,7 +238,7 @@ def play_completion_alarm(topic: str, elapsed_min: float, by_timer: bool = True)
 
     title_msg = "🎯 활동 구간 측정 완료!" if by_timer else "⏹️ 활동 구간 종료"
     sub_msg = f"{topic} ({elapsed_min:.1f}분 측정됨)"
-    body_msg = "화면에 뜬 보기 선택창에서 회고 항목을 클릭해 주세요."
+    body_msg = "완료 설문창에서 기록된 집중도 내역을 확인·저장해 주세요."
 
     script = (
         f'display notification "{body_msg}" '
@@ -185,7 +255,7 @@ def play_completion_alarm(topic: str, elapsed_min: float, by_timer: bool = True)
     except Exception:
         pass
 
-    def _chime():
+    def _chime() -> None:
         snd = "/System/Library/Sounds/Glass.aiff"
         if not os.path.exists(snd):
             snd = "/System/Library/Sounds/Ping.aiff"
@@ -206,34 +276,228 @@ def play_completion_alarm(topic: str, elapsed_min: float, by_timer: bool = True)
 
 
 # =====================================================================
-# 독립 서브프로세스 내부에서 실행되는 Tkinter GUI 창
+# 20분 집중도 슬롯 빌더 및 요약 유틸리티
 # =====================================================================
 
-def _bring_window_front(root) -> None:
+def _add_minutes_to_wall(start_wall_hhmm: str, offset_min: float) -> str:
+    if not start_wall_hhmm:
+        return ""
+    try:
+        fmt = "%H:%M:%S" if start_wall_hhmm.count(":") == 2 else "%H:%M"
+        base = datetime.strptime(start_wall_hhmm, fmt)
+        dt = base + timedelta(minutes=float(offset_min))
+        return dt.strftime("%H:%M")
+    except Exception:
+        return ""
+
+
+def build_20m_focus_slots(
+    elapsed_min: float,
+    recorded_checkins: list[dict[str, Any]] | None = None,
+    start_wall: str = "",
+    start_mono_ns: int = 0,
+    end_mono_ns: int = 0,
+) -> list[dict[str, Any]]:
+    """
+    진행 시간(분)과 20분마다 수집된 체크인 기록을 결합하여,
+    행동 완료 설문지에 표시할 시간순 구간 목록(미리 선택된 값 포함)을 생성합니다.
+    """
+    recorded = list(recorded_checkins or [])
+    rec_by_idx: dict[int, dict[str, Any]] = {}
+    for item in recorded:
+        try:
+            idx = int(item.get("slot_idx", len(rec_by_idx)))
+            rec_by_idx[idx] = dict(item)
+        except Exception:
+            pass
+
+    total_m = max(1, int(round(elapsed_min)))
+    step = FOCUS_CHECKIN_INTERVAL_MIN
+
+    # 20분 미만 짧은 세션이면서 20분 체크인 기록이 없는 경우 -> 단일 구간 1줄 표시
+    if elapsed_min < float(step) and not rec_by_idx:
+        w0 = _add_minutes_to_wall(start_wall, 0)
+        w1 = _add_minutes_to_wall(start_wall, total_m)
+        w_range = f"{w0}~{w1}" if (w0 and w1) else ""
+        return [
+            {
+                "slot_idx": 0,
+                "start_min": 0.0,
+                "end_min": round(float(elapsed_min), 1),
+                "label": f"전체 구간 (0~{total_m}분)",
+                "wall_range": w_range,
+                "start_mono_ns": int(start_mono_ns),
+                "end_mono_ns": int(end_mono_ns),
+                "selected_short": "",
+                "recorded_in_popup": False,
+            }
+        ]
+
+    slots: list[dict[str, Any]] = []
+    full_20m_cnt = max(len(rec_by_idx), int(elapsed_min // step))
+    tail_min = elapsed_min - (full_20m_cnt * step)
+
+    for idx in range(full_20m_cnt):
+        s_m = idx * step
+        e_m = (idx + 1) * step
+        rec = rec_by_idx.get(idx, {})
+        prev_choice = str(rec.get("selected_short") or "").strip()
+        w_range = str(rec.get("wall_range") or "").strip()
+        if not w_range:
+            w0 = _add_minutes_to_wall(start_wall, s_m)
+            w1 = _add_minutes_to_wall(start_wall, e_m)
+            w_range = f"{w0}~{w1}" if (w0 and w1) else ""
+        s_ns = int(rec.get("start_mono_ns") or (start_mono_ns + int(s_m * 60 * 1_000_000_000) if start_mono_ns else 0))
+        e_ns = int(rec.get("end_mono_ns") or (start_mono_ns + int(e_m * 60 * 1_000_000_000) if start_mono_ns else 0))
+        slots.append(
+            {
+                "slot_idx": idx,
+                "start_min": float(s_m),
+                "end_min": float(e_m),
+                "label": f"{s_m}~{e_m}분",
+                "wall_range": w_range,
+                "start_mono_ns": s_ns,
+                "end_mono_ns": e_ns,
+                "selected_short": prev_choice,
+                "recorded_in_popup": bool(prev_choice),
+            }
+        )
+
+    # 마지막 남은 자투리 시간 처리:
+    # 3분 미만 미세 자투리라면 직전 20분 구간에 자연스럽게 흡수하고, 3분 이상이면 마지막 구간 행을 추가
+    if tail_min >= 3.0:
+        s_m = full_20m_cnt * step
+        e_m_disp = max(s_m + 1, total_m)
+        w0 = _add_minutes_to_wall(start_wall, s_m)
+        w1 = _add_minutes_to_wall(start_wall, e_m_disp)
+        w_range = f"{w0}~{w1}" if (w0 and w1) else ""
+        s_ns = start_mono_ns + int(s_m * 60 * 1_000_000_000) if start_mono_ns else 0
+        slots.append(
+            {
+                "slot_idx": len(slots),
+                "start_min": float(s_m),
+                "end_min": round(float(elapsed_min), 1),
+                "label": f"{s_m}~{e_m_disp}분",
+                "wall_range": w_range,
+                "start_mono_ns": int(s_ns),
+                "end_mono_ns": int(end_mono_ns),
+                "selected_short": "",
+                "recorded_in_popup": False,
+            }
+        )
+    elif slots and tail_min > 0.1:
+        last = slots[-1]
+        s_m_int = int(round(last["start_min"]))
+        e_m_disp = max(s_m_int + 1, total_m)
+        last["end_min"] = round(float(elapsed_min), 1)
+        last["label"] = f"{s_m_int}~{e_m_disp}분"
+        if end_mono_ns:
+            last["end_mono_ns"] = int(end_mono_ns)
+        w0 = _add_minutes_to_wall(start_wall, s_m_int)
+        w1 = _add_minutes_to_wall(start_wall, e_m_disp)
+        if w0 and w1:
+            last["wall_range"] = f"{w0}~{w1}"
+
+    return slots
+
+
+def summarize_focus_slots_20m(slots_with_choices: list[dict[str, Any]]) -> tuple[str, dict[str, Any]]:
+    """최종 확정(수정 반영)된 20분 단위 집중도 슬롯 배열을 요약 문자열 및 타임라인 JSON으로 변환합니다."""
+    short_to_info = {sh: (full, sc) for sh, full, sc in FOCUS_STAGE_CHOICES}
+    valid_slots: list[dict[str, Any]] = []
+    stage_shorts: list[str] = []
+    scores: list[int] = []
+
+    for sl in slots_with_choices:
+        sh = str(sl.get("final_short") or sl.get("selected_short") or "").strip()
+        if sh not in short_to_info:
+            continue
+        full_lbl, sc = short_to_info[sh]
+        orig_sh = str(sl.get("initial_popup_short") or "").strip()
+        stage_shorts.append(sh)
+        scores.append(sc)
+        valid_slots.append(
+            {
+                "slot_idx": int(sl.get("slot_idx", len(valid_slots))),
+                "label": str(sl.get("label", "")),
+                "wall_range": str(sl.get("wall_range", "")),
+                "start_min": float(sl.get("start_min", 0.0)),
+                "end_min": float(sl.get("end_min", 0.0)),
+                "start_mono_ns": int(sl.get("start_mono_ns", 0)),
+                "end_mono_ns": int(sl.get("end_mono_ns", 0)),
+                "selected_short": sh,
+                "selected_full": full_lbl,
+                "score_5pt": sc,
+                "initial_popup_short": orig_sh,
+                "modified_in_post_survey": bool(orig_sh and orig_sh != sh),
+            }
+        )
+
+    if not scores:
+        return (
+            FOCUS_STAGE_CHOICES[4][1],
+            {"mode": "empty", "stages": [], "slots_20m": [], "trajectory_str": ""},
+        )
+
+    avg_sc = max(1, min(5, int(round(sum(scores) / len(scores)))))
+    score_to_full = {sc: full for _sh, full, sc in FOCUS_STAGE_CHOICES}
+    base_full = score_to_full[avg_sc]
+
+    traj = " → ".join(stage_shorts)
+    is_varied = len(set(stage_shorts)) > 1 or len(stage_shorts) > 1
+    summary_str = f"{base_full} [{traj}]" if is_varied else base_full
+    return (
+        summary_str,
+        {
+            "mode": "interval_20m" if len(valid_slots) >= 1 else "single",
+            "interval_minutes": FOCUS_CHECKIN_INTERVAL_MIN,
+            "stages": stage_shorts,
+            "slots_20m": valid_slots,
+            "avg_score_5pt": round(sum(scores) / len(scores), 2),
+            "trajectory_str": traj,
+        },
+    )
+
+
+def _summarize_focus_stages(stage_short_vals: list[str]) -> tuple[str, dict[str, Any]]:
+    """하위 호환용 단계 요약 헬퍼."""
+    dummy_slots = [
+        {"slot_idx": i, "label": f"구간 {i+1}", "final_short": s}
+        for i, s in enumerate(stage_short_vals)
+    ]
+    return summarize_focus_slots_20m(dummy_slots)
+
+
+# =====================================================================
+# Tkinter GUI 창 헬퍼
+# =====================================================================
+
+def _bring_window_front(root: Any, steal_focus: bool = True) -> None:
     root.update_idletasks()
     w = root.winfo_reqwidth()
     h = root.winfo_reqheight()
     sw = root.winfo_screenwidth()
     sh = root.winfo_screenheight()
     x = max(20, (sw - w) // 2)
-    y = max(40, (sh - h) // 3)
+    y = max(35, (sh - h) // 3)
     root.geometry(f"+{x}+{y}")
     root.attributes("-topmost", True)
     root.lift()
-    root.focus_force()
-    if sys.platform == "darwin":
-        try:
-            subprocess.Popen(
-                [
-                    "/usr/bin/osascript",
-                    "-e",
-                    f'tell application "System Events" to set frontmost of the first process whose unix id is {os.getpid()} to true',
-                ],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        except Exception:
-            pass
+    if steal_focus:
+        root.focus_force()
+        if sys.platform == "darwin":
+            try:
+                subprocess.Popen(
+                    [
+                        "/usr/bin/osascript",
+                        "-e",
+                        f'tell application "System Events" to set frontmost of the first process whose unix id is {os.getpid()} to true',
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            except Exception:
+                pass
 
 
 def _ui_font_family() -> str:
@@ -244,6 +508,10 @@ def _ui_font_family() -> str:
     return "Sans"
 
 
+# =====================================================================
+# 1) 행동 전 설문 모달
+# =====================================================================
+
 def _gui_pre_dialog(
     default_minutes: float | None,
     default_tag: str | None,
@@ -252,6 +520,7 @@ def _gui_pre_dialog(
     import tkinter as tk
     from tkinter import ttk
 
+    font_fam = _ui_font_family()
     result: dict[str, Any] = {}
     if parent is not None:
         root = tk.Toplevel(parent)
@@ -259,7 +528,7 @@ def _gui_pre_dialog(
         root.grab_set()
     else:
         root = tk.Tk()
-    root.title("🎯 공부시간 AI 수집기 — 행동 전 설문")
+    root.title("🎯 공부시간 AI 수집기 — 데이터 수집 시작 설문")
     root.resizable(False, False)
 
     main = ttk.Frame(root, padding=18)
@@ -268,23 +537,29 @@ def _gui_pre_dialog(
     ttk.Label(
         main,
         text="🎯 지금 시작할 활동 체크 (행동 전 설문)",
-        font=(_ui_font_family(), 15, "bold"),
+        font=(font_fam, 15, "bold"),
+    ).pack(anchor="w", pady=(0, 4))
+    ttk.Label(
+        main,
+        text="설문을 완료하면 즉시 데이터 수집이 시작되며, 20분마다 지난 20분의 집중도 체크창이 팝업됩니다.",
+        foreground="#475569",
+        font=(font_fam, 10),
     ).pack(anchor="w", pady=(0, 10))
 
-    # 1) 측정 시간 선택 (기본 30분 선택, 직접입력 시 버튼 자동 해제 / 비우면 30분 복귀)
-    dur_frame = ttk.LabelFrame(main, text="⏱️ 측정 시간", padding=10)
+    # 1) 측정 시간 선택 (기본 40분 선택, 직접입력 1~360분 지원)
+    dur_frame = ttk.LabelFrame(main, text="⏱️ 목표 활동 시간 (종료 버튼으로 언제든 조기 종료 가능)", padding=10)
     dur_frame.pack(fill="x", pady=5)
 
     preset_val_strs = {str(val) for _lbl, val in DURATION_PRESETS}
     if default_minutes is None:
-        init_preset = "30.0"
+        init_preset = "40.0"
         init_custom = ""
     elif str(float(default_minutes)) in preset_val_strs:
         init_preset = str(float(default_minutes))
         init_custom = ""
     else:
         init_preset = ""
-        init_custom = str(max(1, min(180, int(round(default_minutes)))))
+        init_custom = str(max(1, min(360, int(round(default_minutes)))))
 
     dur_var = tk.StringVar(value=init_preset)
     custom_dur_var = tk.StringVar(value=init_custom)
@@ -331,7 +606,7 @@ def _gui_pre_dialog(
         validatecommand=vcmd,
     )
     custom_entry.pack(side="left")
-    ttk.Label(row_d, text="분 (1~180)").pack(side="left", padx=(4, 0))
+    ttk.Label(row_d, text="분 (1~360)").pack(side="left", padx=(4, 0))
 
     def _on_custom_dur_changed(*_args: Any) -> None:
         nonlocal _syncing_dur
@@ -343,14 +618,14 @@ def _gui_pre_dialog(
             if txt != "":
                 dur_var.set("")
             elif dur_var.get() == "":
-                dur_var.set("30.0")
+                dur_var.set("40.0")
         finally:
             _syncing_dur = False
         _refresh_submit_state()
 
     custom_dur_var.trace_add("write", _on_custom_dur_changed)
 
-    # 2) 어떤 작업을 할 예정인가요? (15개 복수 선택 · 내 기록 구분용 · 기본 선택 없음)
+    # 2) 어떤 작업을 할 예정인가요?
     f_task = ttk.LabelFrame(
         main,
         text="🎯 어떤 작업을 할 예정인가요? (복수 선택 · 내 기록 구분용, 최소 1개 선택)",
@@ -365,7 +640,7 @@ def _gui_pre_dialog(
         ttk.Label(
             grp_row,
             text=grp_title,
-            font=("Apple SD Gothic Neo", 11, "bold"),
+            font=(font_fam, 11, "bold"),
             width=11,
         ).pack(side="left", anchor="n", pady=2)
 
@@ -381,7 +656,7 @@ def _gui_pre_dialog(
                 command=lambda: _refresh_submit_state(),
             ).grid(row=idx // 4, column=idx % 4, sticky="w", padx=(0, 14), pady=2)
 
-    # 3) 시작 전 현재 컨디션 (필수 1클릭 · 기본 선택 없음)
+    # 3) 시작 전 현재 컨디션
     f_cond = ttk.LabelFrame(
         main,
         text="🔋 현재 컨디션 (필수 1클릭)",
@@ -400,11 +675,11 @@ def _gui_pre_dialog(
             command=lambda: _refresh_submit_state(),
         ).pack(side="left", padx=(0, 18))
 
-    # 4) 하단 선택 체크박스(직전 설정 유지) + 안내 + 시작 버튼
+    # 4) 하단 선택 체크박스 + 안내 + 시작 버튼
     bottom_bar = ttk.Frame(main)
     bottom_bar.pack(fill="x", pady=(10, 2))
 
-    offline_var = tk.BooleanVar(value=_load_sticky_offline_flag())
+    offline_var = tk.BooleanVar(value=False)
     ttk.Checkbutton(
         bottom_bar,
         text=f"{OFFLINE_PARALLEL_LABEL} (선택)",
@@ -413,7 +688,7 @@ def _gui_pre_dialog(
 
     status_lbl = ttk.Label(
         main,
-        text="👉 예정 작업(1개+)과 현재 컨디션을 선택하면 시작 버튼이 활성화됩니다.",
+        text="👉 예정 작업(1개+)과 현재 컨디션을 선택하면 데이터 수집 시작 버튼이 활성화됩니다.",
         foreground="#B45309",
     )
     status_lbl.pack(anchor="w", pady=(6, 8))
@@ -424,7 +699,7 @@ def _gui_pre_dialog(
             if not custom_txt.isdigit():
                 return None
             val = int(custom_txt)
-            if 1 <= val <= 180:
+            if 1 <= val <= 360:
                 return float(val)
             return None
         sel = dur_var.get().strip()
@@ -435,7 +710,7 @@ def _gui_pre_dialog(
     def _is_form_ready() -> tuple[bool, str]:
         mins = _resolve_valid_minutes()
         if mins is None:
-            return False, "⚠️ 직접입력 시간은 1 ~ 180분 사이의 숫자로 입력해 주세요."
+            return False, "⚠️ 직접입력 시간은 1 ~ 360분 사이의 숫자로 입력해 주세요."
         picked_tasks = [name for name, v in q2_vars if v.get()]
         has_cond = bool(q4_var.get().strip())
         if not picked_tasks and not has_cond:
@@ -444,7 +719,7 @@ def _gui_pre_dialog(
             return False, "👉 어떤 작업을 할 예정인지 최소 1개 선택해 주세요."
         if not has_cond:
             return False, "👉 현재 컨디션을 선택해 주세요."
-        return True, f"✅ 준비 완료! ({int(mins)}분 · {', '.join(t.split(' ', 1)[-1] for t in picked_tasks)})"
+        return True, f"✅ 준비 완료! ({int(mins)}분 목표 · {', '.join(t.split(' ', 1)[-1] for t in picked_tasks)})"
 
     def on_cancel() -> None:
         result.clear()
@@ -456,7 +731,7 @@ def _gui_pre_dialog(
         if not ready:
             _refresh_submit_state()
             return
-        minutes = _resolve_valid_minutes() or 30.0
+        minutes = _resolve_valid_minutes() or 40.0
         tasks = [name for name, v in q2_vars if v.get()]
         offline_checked = bool(offline_var.get())
         _save_sticky_offline_flag(offline_checked)
@@ -473,7 +748,7 @@ def _gui_pre_dialog(
     btn_row = ttk.Frame(main)
     btn_row.pack(fill="x", pady=(2, 0))
     ttk.Button(btn_row, text="취소", command=on_cancel).pack(side="right", padx=6)
-    start_btn = ttk.Button(btn_row, text="🚀 타이머 시작 (Enter)", command=on_submit, state="disabled")
+    start_btn = ttk.Button(btn_row, text="🚀 데이터 수집 시작 (Enter)", command=on_submit, state="disabled")
     start_btn.pack(side="right")
 
     def _refresh_submit_state() -> None:
@@ -485,7 +760,7 @@ def _gui_pre_dialog(
     root.protocol("WM_DELETE_WINDOW", on_cancel)
     root.bind("<Return>", lambda _e: on_submit())
 
-    _bring_window_front(root)
+    _bring_window_front(root, steal_focus=True)
     if parent is not None:
         parent.wait_window(root)
     else:
@@ -493,37 +768,132 @@ def _gui_pre_dialog(
     return result if result else {"cancelled": True}
 
 
-def _summarize_focus_stages(stage_short_vals: list[str]) -> tuple[str, dict[str, Any]]:
-    short_to_info = {sh: (full, sc) for sh, full, sc in FOCUS_STAGE_CHOICES}
-    valid = [s for s in stage_short_vals if s in short_to_info]
-    if not valid:
-        return (
-            FOCUS_STAGE_CHOICES[4][1],
-            {"mode": "empty", "stages": [], "trajectory_str": ""},
+# =====================================================================
+# 2) 20분 주기 집중도 미니 체크 팝업 (타이핑 방해 방지 · 1클릭 즉시 기록)
+# =====================================================================
+
+def open_20m_focus_checkin_modal(
+    parent: Any,
+    slot_info: dict[str, Any],
+    auto_close_sec: int = 120,
+) -> str:
+    """
+    20분마다 뜨는 과거 20분 집중도 1클릭 팝업.
+    - 타이핑 중 Space/Enter 오입력을 막기 위해 키보드 포커스 바인딩을 걸지 않고 마우스 1클릭으로 선택합니다.
+    - 자리비움 등으로 auto_close_sec(기본 120초) 동안 응답이 없으면 자동으로 닫히고 빈 문자열("")을 반환하여
+      마지막 완료 설문에서 선택할 수 있게 넘깁니다.
+    """
+    import tkinter as tk
+    from tkinter import ttk
+
+    font_fam = _ui_font_family()
+    picked: dict[str, str] = {"val": ""}
+
+    slot_label = str(slot_info.get("label") or "지난 20분")
+    wall_range = str(slot_info.get("wall_range") or "")
+    topic_label = str(slot_info.get("topic_label") or "현재 활동")
+
+    play_20m_checkin_chime(slot_label=slot_label, wall_range=wall_range)
+
+    dlg = tk.Toplevel(parent)
+    dlg.title("⏱️ 20분 집중도 체크")
+    dlg.resizable(False, False)
+    dlg.attributes("-topmost", True)
+
+    outer = tk.Frame(dlg, bg="#EFF6FF", bd=2, relief="solid", padx=18, pady=14)
+    outer.pack(fill="both", expand=True)
+
+    range_txt = f"{slot_label}" + (f" ({wall_range})" if wall_range else "")
+    tk.Label(
+        outer,
+        text=f"⏱️ 방금 지난 20분 [{range_txt}] 집중도는 어땠나요?",
+        bg="#EFF6FF",
+        fg="#1E3A8A",
+        font=(font_fam, 13, "bold"),
+    ).pack(anchor="w")
+
+    tk.Label(
+        outer,
+        text=f"진행 활동: {topic_label}  |  1클릭 즉시 저장되며, 마지막 활동 종료 설문에서 언제든 수정 가능합니다.",
+        bg="#EFF6FF",
+        fg="#3B82F6",
+        font=(font_fam, 10),
+    ).pack(anchor="w", pady=(3, 12))
+
+    btn_frame = tk.Frame(outer, bg="#EFF6FF")
+    btn_frame.pack(fill="x", pady=(0, 10))
+
+    def _choose(val: str) -> None:
+        picked["val"] = val
+        if dlg.winfo_exists():
+            dlg.destroy()
+
+    for short_lbl, _full_lbl, _sc in FOCUS_STAGE_CHOICES:
+        b = ttk.Button(
+            btn_frame,
+            text=short_lbl,
+            takefocus=False,
+            command=lambda s=short_lbl: _choose(s),
         )
-    scores = [short_to_info[s][1] for s in valid]
-    avg_sc = max(1, min(5, int(round(sum(scores) / len(scores)))))
-    score_to_full = {sc: full for _sh, full, sc in FOCUS_STAGE_CHOICES}
-    base_full = score_to_full[avg_sc]
+        b.pack(side="left", padx=(0, 8), ipadx=6, ipady=4)
 
-    traj = " → ".join(valid)
-    is_varied = len(set(valid)) > 1
-    summary_str = f"{base_full} [{traj}]" if is_varied else base_full
-    return (
-        summary_str,
-        {
-            "mode": "staged_3part" if len(valid) == 3 else "single",
-            "stages": valid,
-            "avg_score_5pt": round(sum(scores) / len(scores), 2),
-            "trajectory_str": traj,
-        },
+    foot = tk.Frame(outer, bg="#EFF6FF")
+    foot.pack(fill="x")
+
+    lbl_timer = tk.Label(
+        foot,
+        text=f"※ 미응답 시 {auto_close_sec}초 후 자동으로 닫히며 종료 설문에서 선택할 수 있습니다.",
+        bg="#EFF6FF",
+        fg="#64748B",
+        font=(font_fam, 9),
     )
+    lbl_timer.pack(side="left")
 
+    ttk.Button(
+        foot,
+        text="나중에 종료 설문에서 선택",
+        takefocus=False,
+        command=lambda: _choose(""),
+    ).pack(side="right")
+
+    dlg.protocol("WM_DELETE_WINDOW", lambda: _choose(""))
+
+    # 화면 상단 중앙 배치 (타이핑 포커스 강제 탈취 없이 최상단 노출)
+    dlg.update_idletasks()
+    w = dlg.winfo_reqwidth()
+    sw = dlg.winfo_screenwidth()
+    x = max(20, (sw - w) // 2)
+    dlg.geometry(f"+{x}+48")
+    dlg.lift()
+
+    rem = {"sec": max(10, int(auto_close_sec))}
+
+    def _countdown() -> None:
+        if not dlg.winfo_exists():
+            return
+        rem["sec"] -= 1
+        if rem["sec"] <= 0:
+            _choose("")
+            return
+        lbl_timer.configure(
+            text=f"※ 미응답 시 {rem['sec']}초 후 자동으로 닫히며 종료 설문에서 선택할 수 있습니다."
+        )
+        dlg.after(1000, _countdown)
+
+    dlg.after(1000, _countdown)
+    parent.wait_window(dlg)
+    return picked["val"]
+
+
+# =====================================================================
+# 3) 행동 완료(종료) 설문 — 20분마다 선택한 집중도 내역 일괄 확인 및 수정 가능
+# =====================================================================
 
 def _gui_post_dialog(summary_payload: dict[str, Any], parent: Any = None) -> dict[str, Any] | None:
     import tkinter as tk
     from tkinter import ttk
 
+    font_fam = _ui_font_family()
     result: dict[str, Any] = {}
     if parent is not None:
         root = tk.Toplevel(parent)
@@ -531,7 +901,7 @@ def _gui_post_dialog(summary_payload: dict[str, Any], parent: Any = None) -> dic
         root.grab_set()
     else:
         root = tk.Tk()
-    root.title("📝 공부시간 AI 수집기 — 행동 후 회고 설문")
+    root.title("📝 공부시간 AI 수집기 — 행동 완료 설문 (확인 및 수정)")
     root.resizable(False, False)
 
     main = ttk.Frame(root, padding=18)
@@ -543,16 +913,30 @@ def _gui_post_dialog(summary_payload: dict[str, Any], parent: Any = None) -> dic
     gaps: list[dict[str, Any]] = summary_payload.get("detected_gaps", [])[:3]
     amb_windows: list[dict[str, Any]] = summary_payload.get("ambiguous_windows", [])[:3]
     is_distraction_planned = bool(summary_payload.get("is_distraction_planned", False))
+    allow_resume = bool(summary_payload.get("allow_resume", False))
+
+    # 20분 단위 슬롯 배열 준비 (기존 팝업 응답이 있으면 미리 채움)
+    raw_slots = summary_payload.get("focus_slots_20m")
+    if isinstance(raw_slots, list) and raw_slots:
+        focus_slots = [dict(s) for s in raw_slots]
+    else:
+        focus_slots = build_20m_focus_slots(
+            elapsed_min=elapsed_min,
+            recorded_checkins=summary_payload.get("recorded_checkins_20m", []),
+            start_wall=str(summary_payload.get("start_wall", "")),
+            start_mono_ns=int(summary_payload.get("start_mono_ns", 0)),
+            end_mono_ns=int(summary_payload.get("end_mono_ns", 0)),
+        )
 
     ttk.Label(
         main,
-        text=f"🎯 활동 완료! [{topic} | {elapsed_min:.1f}분]",
-        font=(_ui_font_family(), 15, "bold"),
+        text=f"🎯 활동 완료! [{topic} | {elapsed_min:.1f}분 수집됨]",
+        font=(font_fam, 15, "bold"),
     ).pack(anchor="w")
     ttk.Label(
         main,
         text=(
-            f"수집된 로우데이터: 키보드 {rc.get('keyboard', 0):,}행 · "
+            f"안전 저장된 로우데이터: 키보드 {rc.get('keyboard', 0):,}행 · "
             f"마우스 {rc.get('mouse', 0):,}행 · "
             f"창맥락 {rc.get('window', 0):,}행 · "
             f"시스템 {rc.get('telemetry', 0):,}행"
@@ -586,40 +970,29 @@ def _gui_post_dialog(summary_payload: dict[str, Any], parent: Any = None) -> dic
             command=lambda: _sync_distraction_visibility(),
         ).pack(anchor="w", pady=1)
 
-    # 동적 숨김/표시 대상 컨테이너 (집중도 + 무입력 구간)
     study_detail_container = ttk.Frame(main)
 
-    # 1) 집중도 체크 + 초반/중반/종반 몰입 변화 (1클릭 일괄 적용 + 구간별 수정)
+    # 1) 20분 단위 집중도 선택 내역 확인 및 자유 수정
     f_focus = ttk.LabelFrame(
         study_detail_container,
-        text="1️⃣ 얼마나 열심히 했나요? (위 버튼 1클릭 일괄 적용 · 변화가 있었다면 아래 구간만 수정)",
+        text="1️⃣ 시간대별 집중도 확인 및 수정 (20분마다 선택한 내역이 표시됩니다 · 클릭하여 수정 가능)",
         padding=10,
     )
     f_focus.pack(fill="x", pady=4)
 
-    if elapsed_min >= 12.0:
-        t1 = max(1, int(round(elapsed_min / 3.0)))
-        t2 = max(t1 + 1, int(round(2.0 * elapsed_min / 3.0)))
-        t3 = max(t2 + 1, int(round(elapsed_min)))
-        stage_labels = [
-            f"초반 (0~{t1}분)",
-            f"중반 ({t1}~{t2}분)",
-            f"종반 ({t2}~{t3}분)",
-        ]
-    else:
-        stage_labels = [f"전체 구간 (0~{max(1, int(round(elapsed_min)))}분)"]
-
-    stage_vars: list[tk.StringVar] = [tk.StringVar(value="") for _ in stage_labels]
-
     bulk_row = ttk.Frame(f_focus)
     bulk_row.pack(fill="x", pady=(0, 6))
-    ttk.Label(bulk_row, text="일괄 적용:", font=("Apple SD Gothic Neo", 11, "bold")).pack(
+    ttk.Label(bulk_row, text="일괄 적용:", font=(font_fam, 11, "bold")).pack(
         side="left", padx=(0, 8)
     )
 
+    slot_vars: list[tk.StringVar] = []
+    slot_badge_lbls: list[tk.Label] = []
+
     def _apply_bulk_focus(short_val: str) -> None:
-        for sv in stage_vars:
+        for sv in slot_vars:
             sv.set(short_val)
+        _refresh_slot_badges()
         _refresh_save_state()
 
     for short_lbl, _full_lbl, _sc in FOCUS_STAGE_CHOICES:
@@ -629,28 +1002,86 @@ def _gui_post_dialog(summary_payload: dict[str, Any], parent: Any = None) -> dic
             command=lambda s=short_lbl: _apply_bulk_focus(s),
         ).pack(side="left", padx=(0, 6))
 
-    for st_title, sv in zip(stage_labels, stage_vars):
-        st_row = ttk.Frame(f_focus)
-        st_row.pack(fill="x", pady=2)
+    # 슬롯이 많을 때(예: 2~5시간 = 6~15개 구간)에도 화면을 넘지 않도록 스크롤 지원
+    if len(focus_slots) > 5:
+        slots_outer = tk.Frame(f_focus, bd=1, relief="solid", bg="#F8FAFC")
+        slots_outer.pack(fill="x", pady=(2, 0))
+        slots_canvas = tk.Canvas(slots_outer, bg="#F8FAFC", height=185, highlightthickness=0)
+        slots_vsb = ttk.Scrollbar(slots_outer, orient="vertical", command=slots_canvas.yview)
+        slots_canvas.configure(yscrollcommand=slots_vsb.set)
+        slots_vsb.pack(side="right", fill="y")
+        slots_canvas.pack(side="left", fill="both", expand=True)
+        slots_parent = ttk.Frame(slots_canvas, padding=6)
+        c_win = slots_canvas.create_window((0, 0), window=slots_parent, anchor="nw")
+        slots_parent.bind(
+            "<Configure>",
+            lambda _e: slots_canvas.configure(scrollregion=slots_canvas.bbox("all")),
+        )
+        slots_canvas.bind(
+            "<Configure>",
+            lambda e: slots_canvas.itemconfigure(c_win, width=e.width),
+        )
+    else:
+        slots_parent = ttk.Frame(f_focus)
+        slots_parent.pack(fill="x")
+
+    def _refresh_slot_badges() -> None:
+        for idx_s, sl in enumerate(focus_slots):
+            cur_val = slot_vars[idx_s].get().strip()
+            init_val = str(sl.get("selected_short") or "").strip()
+            blbl = slot_badge_lbls[idx_s]
+            if not cur_val:
+                blbl.configure(text="미선택", fg="#B45309", bg="#FEF3C7")
+            elif init_val and cur_val == init_val:
+                blbl.configure(text="20분체크됨", fg="#065F46", bg="#D1FAE5")
+            elif init_val and cur_val != init_val:
+                blbl.configure(text="수정됨", fg="#1D4ED8", bg="#DBEAFE")
+            else:
+                blbl.configure(text="선택됨", fg="#065F46", bg="#E2E8F0")
+
+    for sl in focus_slots:
+        init_choice = str(sl.get("selected_short") or "").strip()
+        sv = tk.StringVar(value=init_choice)
+        slot_vars.append(sv)
+
+        st_row = ttk.Frame(slots_parent)
+        st_row.pack(fill="x", pady=3)
+
+        w_rng = str(sl.get("wall_range") or "").strip()
+        title_txt = f"{sl.get('label', '')}" + (f" ({w_rng})" if w_rng else "")
         ttk.Label(
             st_row,
-            text=st_title,
-            width=15,
-            font=("Apple SD Gothic Neo", 11, "bold"),
+            text=title_txt,
+            width=21,
+            font=(font_fam, 10, "bold"),
         ).pack(side="left")
+
+        badge = tk.Label(
+            st_row,
+            text="",
+            width=9,
+            font=(font_fam, 9, "bold"),
+            padx=4,
+            pady=1,
+        )
+        badge.pack(side="left", padx=(0, 8))
+        slot_badge_lbls.append(badge)
+
         for short_lbl, _full_lbl, _sc in FOCUS_STAGE_CHOICES:
             ttk.Radiobutton(
                 st_row,
                 text=short_lbl,
                 value=short_lbl,
                 variable=sv,
-                command=lambda: _refresh_save_state(),
-            ).pack(side="left", padx=(0, 10))
+                command=lambda: (_refresh_slot_badges(), _refresh_save_state()),
+            ).pack(side="left", padx=(0, 8))
 
-    # 2) 무입력(1~5분, AI·빌드 대기 제외, 최신 최대 3개) 무엇을 했는가
+    _refresh_slot_badges()
+
+    # 2) 무입력(30초~5분, AI·빌드 대기 제외, 최신 최대 3개) 무엇을 했는가
     f_gaps = ttk.LabelFrame(
         study_detail_container,
-        text="2️⃣ 무입력(1~5분) 구간에 무엇을 했나요? (AI·빌드 대기 제외, 최신 최대 3개)",
+        text="2️⃣ 무입력(30초~5분) 구간에 무엇을 했나요? (AI·빌드 대기 제외, 최신 최대 3개)",
         padding=10,
     )
     f_gaps.pack(fill="x", pady=4)
@@ -659,7 +1090,7 @@ def _gui_post_dialog(summary_payload: dict[str, Any], parent: Any = None) -> dic
     if not gaps:
         ttk.Label(
             f_gaps,
-            text="✨ 별도 확인이 필요한 1~5분 순수 무입력 구간이 없습니다.",
+            text="✨ 별도 확인이 필요한 30초~5분 순수 무입력 구간이 없습니다.",
             foreground="#059669",
         ).pack(anchor="w")
     else:
@@ -676,9 +1107,7 @@ def _gui_post_dialog(summary_payload: dict[str, Any], parent: Any = None) -> dic
             )
             sub_f = ttk.Frame(f_gaps)
             sub_f.pack(fill="x", pady=(4, 2))
-            ttk.Label(sub_f, text=header_str, font=("Apple SD Gothic Neo", 11, "bold")).pack(
-                anchor="w"
-            )
+            ttk.Label(sub_f, text=header_str, font=(font_fam, 11, "bold")).pack(anchor="w")
 
             gv = tk.StringVar(value="")
             gap_vars.append((g, gv))
@@ -696,7 +1125,7 @@ def _gui_post_dialog(summary_payload: dict[str, Any], parent: Any = None) -> dic
     # 고정 표시 컨테이너 (다목적 창 + 종료 피로도 + 기타 특이사항)
     always_container = ttk.Frame(main)
 
-    # 3) 다목적·애매한 활성창 Top 3 무엇을 했는가 (해당 창 있을 때만 선택지 표시)
+    # 3) 다목적·애매한 활성창 Top 3 무엇을 했는가
     f_amb = ttk.LabelFrame(
         always_container,
         text="3️⃣ 다목적 활성창에서 무엇을 했나요? (감지된 최대 3개 · 복수 선택 가능)",
@@ -723,7 +1152,7 @@ def _gui_post_dialog(summary_payload: dict[str, Any], parent: Any = None) -> dic
             )
             wf = ttk.Frame(f_amb)
             wf.pack(fill="x", pady=(4, 2))
-            ttk.Label(wf, text=w_hdr, font=("Apple SD Gothic Neo", 11, "bold")).pack(anchor="w")
+            ttk.Label(wf, text=w_hdr, font=(font_fam, 11, "bold")).pack(anchor="w")
 
             opt_f = ttk.Frame(wf)
             opt_f.pack(fill="x", pady=(1, 3))
@@ -741,7 +1170,7 @@ def _gui_post_dialog(summary_payload: dict[str, Any], parent: Any = None) -> dic
                 ).grid(row=o_idx // 3, column=o_idx % 3, sticky="w", padx=(0, 12), pady=1)
             amb_vars.append((w_item, item_bvars))
 
-    # 4) 종료 시점 피로도 (필수 1클릭 · 기본 선택 없음)
+    # 4) 종료 시점 피로도
     f_fat = ttk.LabelFrame(
         always_container,
         text="4️⃣ 종료 시점 피로도 (필수 1클릭)",
@@ -760,10 +1189,10 @@ def _gui_post_dialog(summary_payload: dict[str, Any], parent: Any = None) -> dic
             command=lambda: _refresh_save_state(),
         ).pack(side="left", padx=(0, 22))
 
-    # 5) 기타 특이사항 (행동양식 예시 안내 + 입력칸)
+    # 5) 기타 특이사항
     f_memo = ttk.LabelFrame(
         always_container,
-        text="5️⃣ 기타 특이사항 (선택 — 평소와 다른 행동양식이 있었다면 비슷하게 적어주세요)",
+        text="5️⃣ 기타 특이사항 (선택 — 평소와 다른 행동양식이 있었다면 적어주세요)",
         padding=10,
     )
     f_memo.pack(fill="x", pady=4)
@@ -781,7 +1210,7 @@ def _gui_post_dialog(summary_payload: dict[str, Any], parent: Any = None) -> dic
     btn_row = ttk.Frame(main)
 
     def _is_all_non_study_selected() -> bool:
-        vals = [sv.get() for sv in stage_vars]
+        vals = [sv.get() for sv in slot_vars]
         return bool(vals) and all(v == "❌ 집중실패·비공부" for v in vals)
 
     def _is_post_ready() -> tuple[bool, str]:
@@ -789,8 +1218,8 @@ def _gui_post_dialog(summary_payload: dict[str, Any], parent: Any = None) -> dic
         missing: list[str] = []
 
         if not pure_dist:
-            if any(not sv.get().strip() for sv in stage_vars):
-                missing.append("집중도")
+            if any(not sv.get().strip() for sv in slot_vars):
+                missing.append("시간대별 집중도(미선택 구간)")
             if not _is_all_non_study_selected():
                 if any(not gv.get().strip() for _g, gv in gap_vars):
                     missing.append("무입력 구간")
@@ -805,7 +1234,7 @@ def _gui_post_dialog(summary_payload: dict[str, Any], parent: Any = None) -> dic
 
         if missing:
             return False, f"👉 미선택 항목을 체크해 주세요: {', '.join(missing)}"
-        return True, "✅ 모든 항목이 확인되었습니다! [💾 회고 저장] 또는 Enter"
+        return True, "✅ 모든 항목이 확인되었습니다! [💾 회고 저장 & 수집 종료] 또는 Enter"
 
     def _refresh_save_state() -> None:
         ready, msg = _is_post_ready()
@@ -827,6 +1256,11 @@ def _gui_post_dialog(summary_payload: dict[str, Any], parent: Any = None) -> dic
         root.update_idletasks()
         _refresh_save_state()
 
+    def on_resume_collecting() -> None:
+        result.clear()
+        result["resume_collecting"] = True
+        root.destroy()
+
     def on_save() -> None:
         ready, _msg = _is_post_ready()
         if not ready:
@@ -839,13 +1273,19 @@ def _gui_post_dialog(summary_payload: dict[str, Any], parent: Any = None) -> dic
             focus_timeline = {
                 "mode": "pure_distraction_skip",
                 "stages": [],
+                "slots_20m": [],
                 "avg_score_5pt": 1.0,
                 "trajectory_str": "🍿 계획대로 쉬기·딴짓만 함",
             }
             labeled_gaps: list[dict[str, Any]] = []
         else:
-            stage_vals = [sv.get() for sv in stage_vars]
-            q5_summary, focus_timeline = _summarize_focus_stages(stage_vals)
+            finalized_slots: list[dict[str, Any]] = []
+            for idx_s, sl in enumerate(focus_slots):
+                copied_sl = dict(sl)
+                copied_sl["initial_popup_short"] = str(sl.get("selected_short") or "")
+                copied_sl["final_short"] = slot_vars[idx_s].get().strip()
+                finalized_slots.append(copied_sl)
+            q5_summary, focus_timeline = summarize_focus_slots_20m(finalized_slots)
             labeled_gaps = []
             for g_item, gv in gap_vars:
                 sel_lbl = gv.get().strip()
@@ -883,15 +1323,25 @@ def _gui_post_dialog(summary_payload: dict[str, Any], parent: Any = None) -> dic
         result["optional_memo"] = memo_var.get().strip()
         root.destroy()
 
+    if allow_resume:
+        ttk.Button(
+            btn_row,
+            text="↩️ 아직 안 끝났어요 (수집 계속하기)",
+            command=on_resume_collecting,
+        ).pack(side="left")
+
     save_btn = ttk.Button(
-        btn_row, text="💾 회고 저장 완료 (Enter)", command=on_save, state="disabled"
+        btn_row, text="💾 회고 저장 & 수집 종료 (Enter)", command=on_save, state="disabled"
     )
     save_btn.pack(side="right")
+
+    if allow_resume:
+        root.protocol("WM_DELETE_WINDOW", on_resume_collecting)
 
     _sync_distraction_visibility()
     root.bind("<Return>", lambda _e: on_save())
 
-    _bring_window_front(root)
+    _bring_window_front(root, steal_focus=True)
     if parent is not None:
         parent.wait_window(root)
     else:
@@ -901,10 +1351,10 @@ def _gui_post_dialog(summary_payload: dict[str, Any], parent: Any = None) -> dic
 
 def open_pre_survey_modal(
     parent: Any,
-    default_minutes: float | None = 30.0,
+    default_minutes: float | None = 40.0,
     default_tag: str | None = None,
 ) -> dict[str, Any]:
-    """데스크톱 앱 내부에서 서브프로세스 없이 모달 Toplevel로 행동 전 설문을 띄웁니다."""
+    """데스크톱 앱 내부에서 모달 Toplevel로 행동 전 설문을 띄웁니다."""
     res = _gui_pre_dialog(default_minutes=default_minutes, default_tag=default_tag, parent=parent)
     return res if res else {"cancelled": True}
 
@@ -913,12 +1363,12 @@ def open_post_survey_modal(
     parent: Any,
     summary_payload: dict[str, Any],
 ) -> dict[str, Any] | None:
-    """데스크톱 앱 내부에서 서브프로세스 없이 모달 Toplevel로 행동 후 설문을 띄웁니다."""
+    """데스크톱 앱 내부에서 모달 Toplevel로 행동 완료(확인·수정) 설문을 띄웁니다."""
     return _gui_post_dialog(summary_payload=summary_payload, parent=parent)
 
 
 # =====================================================================
-# 터미널 번호 선택 폴백 (--no-gui 또는 팝업 닫힘 시)
+# 터미널 번호 선택 폴백 (--no-gui 또는 CLI 단독 실행 시)
 # =====================================================================
 
 def _pick_one_cli(title: str, options: list[str], default_idx: int = 0) -> str:
@@ -956,10 +1406,6 @@ def _pick_multi_cli(title: str, options: list[str], default_idx: int = 0) -> lis
     return [options[default_idx]]
 
 
-# =====================================================================
-# 외부 호출용 API (독립 서브프로세스 GUI 실행 -> 실패 시 CLI 폴백)
-# =====================================================================
-
 def run_pre_session_survey(
     default_minutes: float | None = None,
     default_tag: str | None = None,
@@ -986,22 +1432,20 @@ def run_pre_session_survey(
             if os.path.exists(out_path):
                 os.remove(out_path)
 
-    # CLI 번호 선택 폴백
     print("\n📋 [시작 전 타이머 세팅 — 번호 선택]")
     if default_minutes is None:
         try:
-            m_in = input("⏱️ 측정 시간(분, 1~180, 엔터 시 기본 30분): ").strip()
-            minutes = max(1.0, min(180.0, float(m_in))) if m_in else 30.0
+            m_in = input("⏱️ 측정 시간(분, 1~360, 엔터 시 기본 40분): ").strip()
+            minutes = max(1.0, min(360.0, float(m_in))) if m_in else 40.0
         except (ValueError, EOFError):
-            minutes = 30.0
+            minutes = 40.0
     else:
         minutes = float(default_minutes)
 
     q2 = _pick_multi_cli("🎯 어떤 작업을 할 예정인가요? (내 기록 구분용)", Q2_TASK_OPTIONS, 0)
     q4 = _pick_one_cli("🔋 현재 컨디션", Q4_PRE_COND_OPTIONS, 1)
     offline_opts = [OFFLINE_NONE_LABEL, OFFLINE_PARALLEL_LABEL]
-    q3_one = _pick_one_cli("✍️ 오프라인 필기 도구 병행 여부", offline_opts, 1 if _load_sticky_offline_flag() else 0)
-    _save_sticky_offline_flag(q3_one == OFFLINE_PARALLEL_LABEL)
+    q3_one = _pick_one_cli("✍️ 오프라인 필기·작업 병행 여부", offline_opts, 0)
     return {
         "minutes": minutes,
         "q1_intent": derive_session_intent_from_tasks(q2),
@@ -1047,7 +1491,6 @@ def run_post_session_survey(
                 if os.path.exists(p):
                     os.remove(p)
 
-    # CLI 번호 선택 폴백
     print("\n📋 [종료 후 회고 설문 — 번호 선택]")
     is_dist_plan = bool(summary_payload.get("is_distraction_planned", False))
     pure_dist = False
@@ -1068,24 +1511,31 @@ def run_post_session_survey(
         focus_timeline: dict[str, Any] = {
             "mode": "pure_distraction_skip",
             "stages": [],
+            "slots_20m": [],
             "avg_score_5pt": 1.0,
             "trajectory_str": "🍿 계획대로 쉬기·딴짓만 함",
         }
         labeled_gaps: list[dict[str, Any]] = []
     else:
         elapsed_min = float(summary_payload.get("elapsed_min", 0.0))
-        if elapsed_min >= 12.0:
-            s1 = _pick_one_cli("1️⃣-초반 집중도", short_focus_opts, 1)
-            s2 = _pick_one_cli("1️⃣-중반 집중도", short_focus_opts, short_focus_opts.index(s1))
-            s3 = _pick_one_cli("1️⃣-종반 집중도", short_focus_opts, short_focus_opts.index(s2))
-            stage_vals = [s1, s2, s3]
-        else:
-            s_all = _pick_one_cli("1️⃣ 전체 집중도", short_focus_opts, 1)
-            stage_vals = [s_all]
-        q5_summary, focus_timeline = _summarize_focus_stages(stage_vals)
+        slots = build_20m_focus_slots(
+            elapsed_min=elapsed_min,
+            recorded_checkins=summary_payload.get("recorded_checkins_20m", []),
+            start_wall=str(summary_payload.get("start_wall", "")),
+        )
+        finalized = []
+        for sl in slots:
+            prev_sh = str(sl.get("selected_short") or "")
+            def_i = short_focus_opts.index(prev_sh) if prev_sh in short_focus_opts else 1
+            picked_sh = _pick_one_cli(f"1️⃣ [{sl['label']}] 집중도", short_focus_opts, def_i)
+            c_sl = dict(sl)
+            c_sl["initial_popup_short"] = prev_sh
+            c_sl["final_short"] = picked_sh
+            finalized.append(c_sl)
+        q5_summary, focus_timeline = summarize_focus_slots_20m(finalized)
 
         labeled_gaps = []
-        if not all(v == "❌ 집중실패·비공부" for v in stage_vals):
+        if not all(sl["final_short"] == "❌ 집중실패·비공부" for sl in finalized):
             for idx, g in enumerate(summary_payload.get("detected_gaps", [])[:3], 1):
                 title = (
                     f"2️⃣-{idx} [{g.get('start_time')}~{g.get('end_time')} ({int(g.get('duration_sec', 0))}초) "

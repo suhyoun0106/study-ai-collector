@@ -50,6 +50,19 @@ BUNDLE_ID_EXACT_MAP: dict[str, str] = {
     "dev.zed.zed": "IDE",
     "com.sublimetext.4": "IDE",
     "com.google.android.studio": "IDE",
+    # 시스템 · 인프라 · 디버깅 · 프로파일링 · DB/API 개발 툴
+    "com.apple.dt.instruments": "IDE",
+    "com.apple.iphonesimulator": "IDE",
+    "com.docker.docker": "IDE",
+    "com.postmanlabs.mac": "IDE",
+    "com.insomnia.app": "IDE",
+    "org.jkiss.dbeaver.core.product": "IDE",
+    "com.tinyapp.tableplus": "IDE",
+    "org.wireshark.wireshark": "IDE",
+    "com.utmapp.utm": "IDE",
+    "com.vmware.fusion": "IDE",
+    "org.virtualbox.app.virtualbox": "IDE",
+    "com.parallels.desktop.console": "IDE",
     # 터미널
     "com.apple.terminal": "TERMINAL",
     "com.googlecode.iterm2": "TERMINAL",
@@ -131,6 +144,8 @@ BUNDLE_ID_EXACT_MAP: dict[str, str] = {
     "com.apple.appstore": "SYSTEM",
     "com.apple.loginwindow": "SYSTEM",
     "org.python.python": "SYSTEM",  # 수집기 설문 팝업 등
+    "com.studyai.collector": "SYSTEM",
+    "studyaicollector": "SYSTEM",
     # =================================================================
     # Windows 공통 실행 파일명(.exe) 소문자 매핑
     # =================================================================
@@ -150,6 +165,24 @@ BUNDLE_ID_EXACT_MAP: dict[str, str] = {
     "zed.exe": "IDE",
     "sublime_text.exe": "IDE",
     "studio64.exe": "IDE",
+    # 시스템 · 인프라 · 디버깅 · 프로파일링 · DB/API 개발 툴
+    "docker desktop.exe": "IDE",
+    "postman.exe": "IDE",
+    "insomnia.exe": "IDE",
+    "dbeaver.exe": "IDE",
+    "wireshark.exe": "IDE",
+    "vmware.exe": "IDE",
+    "virtualbox.exe": "IDE",
+    "virtualboxvm.exe": "IDE",
+    "qemu-system-x86_64.exe": "IDE",
+    "stm32cubeide.exe": "IDE",
+    "vivado.exe": "IDE",
+    "x64dbg.exe": "IDE",
+    "windbg.exe": "IDE",
+    "procmon.exe": "IDE",
+    "procmon64.exe": "IDE",
+    "procexp.exe": "IDE",
+    "procexp64.exe": "IDE",
     # 터미널
     "windowsterminal.exe": "TERMINAL",
     "wt.exe": "TERMINAL",
@@ -220,11 +253,22 @@ BUNDLE_ID_EXACT_MAP: dict[str, str] = {
     "lockapp.exe": "SYSTEM",
     "python.exe": "SYSTEM",
     "pythonw.exe": "SYSTEM",
+    "studyaicollector.exe": "SYSTEM",
 }
 
 # app_id 미매칭 시 app_name 부분 문자열 폴백 규칙 (소문자 기준)
 APP_NAME_KEYWORD_RULES: tuple[tuple[tuple[str, ...], str], ...] = (
-    (("vscode", "visual studio", "cursor", "antigravity", "windsurf", "pycharm", "intellij", "xcode", "webstorm", "zed"), "IDE"),
+    (
+        (
+            "vscode", "visual studio", "cursor", "antigravity", "windsurf",
+            "pycharm", "intellij", "xcode", "webstorm", "zed",
+            "instruments", "docker", "postman", "insomnia", "dbeaver",
+            "tableplus", "wireshark", "vmware", "virtualbox", "qemu",
+            "simulator", "stm32cube", "vivado", "windbg", "x64dbg",
+            "procmon", "procexp",
+        ),
+        "IDE",
+    ),
     (("terminal", "터미널", "iterm", "warp", "ghostty", "powershell", "cmd.exe", "명령 프롬프트"), "TERMINAL"),
     (("chatgpt", "claude", "gemini", "perplexity"), "AI_APP"),
     (("notion", "obsidian", "word", "한글", "hwp", "pages", "메모", "notepad", "notes", "bear", "craft", "typora", "tot", "onenote"), "DOC"),
@@ -233,7 +277,7 @@ APP_NAME_KEYWORD_RULES: tuple[tuple[tuple[str, ...], str], ...] = (
     (("chrome", "safari", "arc", "edge", "firefox", "brave", "whale", "vivaldi"), "BROWSER"),
     (("kakaotalk", "카카오톡", "discord", "slack", "telegram", "메시지", "messages", "line", "whatsapp", "teams"), "MESSENGER"),
     (("netflix", "iina", "vlc", "potplayer", "팟플레이어", "quicktime", "spotify", "youtube", "chzzk"), "OTT"),
-    (("finder", "system settings", "시스템 설정", "system preferences", "calendar", "캘린더", "reminders", "미리 알림", "todoist", "explorer", "파일 탐색기", "작업 관리자"), "SYSTEM"),
+    (("finder", "system settings", "시스템 설정", "system preferences", "calendar", "캘린더", "reminders", "미리 알림", "todoist", "explorer", "파일 탐색기", "작업 관리자", "studyaicollector", "연구 데이터 수집 도우미"), "SYSTEM"),
 )
 
 

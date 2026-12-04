@@ -496,6 +496,38 @@ def _base_zone_for_windows_vk(vk_code: int) -> tuple[str, str]:
     return ("OTHER_KEY", "Other")
 
 
+# 창 제목 개인정보 최소화: 영어(반각) 20자 / 한글(전각) 10자 분량만 보존
+TITLE_WIDTH_BUDGET = 20
+
+
+def _char_display_width(ch: str) -> int:
+    """한글·한자·일본어 등 전각(Wide/Fullwidth) 문자는 2, 영어·숫자·기호 등 반각 문자는 1로 계산합니다."""
+    return 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+
+
+def truncate_title_for_privacy(title: str, width_budget: int = TITLE_WIDTH_BUDGET) -> str:
+    """
+    창 제목을 개인정보 보호를 위해 앞부분만 짧게 남깁니다.
+      - 영어/숫자/기호만 있으면 최대 20자, 한글만 있으면 최대 10자 (한글 1자 = 영어 2자 폭)
+      - 한영 혼합 시 폭 합계 20 이내까지만 보존 (예: "보고서_final_v2" → "보고서_final_v2"[:폭20])
+      - 줄바꿈 제거, NFC 정규화(macOS 자소분리 한글 대응), `[Masked:...]` 마스킹 태그는 그대로 유지
+    """
+    if not title:
+        return ""
+    t = unicodedata.normalize("NFC", str(title)).replace("\n", " ").replace("\r", " ").strip()
+    if t.startswith("[Masked:"):
+        return t
+    out: list[str] = []
+    used = 0
+    for ch in t:
+        w = _char_display_width(ch)
+        if used + w > width_budget:
+            break
+        out.append(ch)
+        used += w
+    return "".join(out).rstrip()
+
+
 def sanitize_folder_tag(tag_str: str, max_chars: int = 24) -> str:
     cleaned = re.sub(r"[^\w가-힣\-]", "_", tag_str.strip())
     cleaned = re.sub(r"_+", "_", cleaned).strip("_")
@@ -520,10 +552,10 @@ def build_safe_session_id(stamp: str, topic_label: str, max_nfd_bytes: int = 180
 class MultiStreamBatchWriter:
     """
     메모리 큐에 원시 이벤트 행(tuple/list)을 적재했다가 주기적으로 한 번에 디스크에 Append합니다.
-    디스크 I/O 오버헤드를 제거해 4만 행/시간 수집 시에도 CPU 점유율 ~0.1%를 유지합니다.
+    1초 주기 플러시로 강제 종료 시에도 데이터 유실을 최소화하면서 CPU 점유율 ~0.1%를 유지합니다.
     """
 
-    def __init__(self, session_dir: str, flush_interval_sec: float = 3.0):
+    def __init__(self, session_dir: str, flush_interval_sec: float = 1.0):
         self.session_dir = session_dir
         self.raw_root = os.path.dirname(os.path.abspath(session_dir))
         base_name = os.path.basename(session_dir)
@@ -623,6 +655,7 @@ class MultiStreamBatchWriter:
                     if need_header:
                         w.writerow(self.headers[key])
                     w.writerows(batch)
+                    f.flush()
                 # 디스크 기록이 100% 성공한 뒤에만 메모리 큐에서 제거 (데이터 증발 방지)
                 for _ in range(len(batch)):
                     q.popleft()
@@ -654,16 +687,38 @@ def _set_file_writable(path: str) -> None:
         pass
 
 
+def atomic_write_json(
+    path: str,
+    data: dict[str, Any],
+    readonly: bool = False,
+    fsync: bool = True,
+) -> None:
+    """갑작스러운 앱 종료·전원 차단 시에도 JSON 깨짐이 없도록 임시 파일 기록 후 원자적 교체합니다."""
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
+    tmp_path = os.path.join(parent, f".{os.path.basename(path)}.tmp")
+    _set_file_writable(path)
+    _set_file_writable(tmp_path)
+    with open(tmp_path, mode="w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.flush()
+        if fsync:
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
+    os.replace(tmp_path, path)
+    if readonly:
+        _set_file_readonly(path)
+
+
 def save_session_meta_and_index(
     session_dir: str,
     meta_dict: dict[str, Any],
     raw_root_dir: str,
 ) -> tuple[str, str]:
     meta_path = os.path.join(session_dir, "0_session_meta.json")
-    _set_file_writable(meta_path)
-    with open(meta_path, mode="w", encoding="utf-8") as f:
-        json.dump(meta_dict, f, ensure_ascii=False, indent=2)
-    _set_file_readonly(meta_path)
+    atomic_write_json(meta_path, meta_dict, readonly=True, fsync=True)
 
     index_path = os.path.join(raw_root_dir, "raw_v2_sessions_index.csv")
     exists = os.path.isfile(index_path) and os.path.getsize(index_path) > 0
