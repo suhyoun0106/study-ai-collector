@@ -135,6 +135,11 @@ def encrypt_bytes_with_public_key(plain_bytes: bytes, public_key_der_b64: str) -
 
 def decrypt_bytes_with_private_key(enc_bytes: bytes, private_pem_path: str) -> bytes:
     """연구자 개인키(*.pem)로 .zip.enc 바이트를 복호화하고 위변조 여부를 검증합니다."""
+    if not HAS_CRYPTOGRAPHY:
+        raise RuntimeError(
+            "암호화 패키지(cryptography)가 현재 Python 환경에 설치되어 있지 않습니다.\n"
+            "터미널에서 `pip install cryptography` 실행 후 다시 시도해 주세요."
+        )
     if not enc_bytes.startswith(MAGIC_HEADER):
         raise ValueError("유효하지 않은 SAIE1 암호화 파일 포맷입니다.")
     offset = len(MAGIC_HEADER)
@@ -195,8 +200,18 @@ def _cli() -> None:
     p_gen.add_argument("--force", action="store_true", help="기존 개인키 덮어쓰기")
 
     p_dec = sub.add_parser("decrypt", help="클라우드에서 내려받은 .zip.enc 파일/폴더 일괄 복호화")
-    p_dec.add_argument("--in", dest="in_path", required=True, help=".zip.enc 파일 또는 폴더 경로")
-    p_dec.add_argument("--out", dest="out_dir", default=os.path.join(PROJECT_ROOT, "data", "raw"), help="복호화 출력 폴더")
+    p_dec.add_argument(
+        "--in",
+        dest="in_path",
+        default=os.path.join(PROJECT_ROOT, "data", "1_압축파일"),
+        help=".zip.enc 파일 또는 폴더 경로 (기본값: data/1_압축파일)",
+    )
+    p_dec.add_argument(
+        "--out",
+        dest="out_dir",
+        default=os.path.join(PROJECT_ROOT, "data", "2_raw_데이터"),
+        help="복호화 출력 폴더 (기본값: data/2_raw_데이터)",
+    )
     p_dec.add_argument("--key", dest="key_path", default=DEFAULT_PRIVATE_PEM, help="개인키(.pem) 경로")
 
     args = p.parse_args()

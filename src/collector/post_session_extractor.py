@@ -176,14 +176,12 @@ CLEAR_CUT_DOMAINS: tuple[str, ...] = (
     "megastudy.net",
     "etoos.com",
     "mimacstudy.com",
-    # 웹툰 · 웹소설 (D5 확정)
+    # 웹툰 (D5 확정)
     "comic.naver.com",
     "series.naver.com",
     "page.kakao.com",
     "webtoon.kakao.com",
     "ridibooks.com",
-    "munpia.com",
-    "novelpia.com",
     "toki",
     "newtoki",
     # 숏폼 · OTT · 음악 · 쇼핑 (D2 / D6 / D3 확정)

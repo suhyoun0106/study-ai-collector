@@ -280,6 +280,22 @@ SYSTEM_PASSTHROUGH_BUNDLES = {
     "com.apple.AccessibilityVisualsAgent",
 }
 
+# PreventUserIdleDisplaySleep 어서션 중 실제 영상 재생이 아닌 시스템 데몬·화면유지 유틸리티 제외 목록
+NON_VIDEO_DISPLAY_ASSERT_PROCS = {
+    "caffeinate",
+    "amphetamine",
+    "keepingyouawake",
+    "lungo",
+    "aldente",
+    "powerd",
+    "windowserver",
+    "loginwindow",
+    "screensharingd",
+    "corebrightnessd",
+    "sharingd",
+    "useractivityd",
+}
+
 # 창 제목에서 실제 파일 확장자로 인정할 화이트리스트 (날짜 '11.26', 버전 'v1.2' 등 오인식 방지)
 VALID_DOC_EXTENSIONS = {
     ".py", ".ipynb", ".js", ".jsx", ".ts", ".tsx", ".html", ".css", ".scss",
@@ -351,6 +367,7 @@ class MacNativeContextAndTelemetry:
         self._prev_front_rusage: tuple[int, float, int] | None = None
         self._prev_term_rusage: tuple[float, int] | None = None
         self._prev_power_asleep = False
+        self._own_pid = os.getpid()
 
         # 워크스페이스 및 다운로드 폴더 파일 이벤트 감시 기준
         self._git_head_mtime = self._safe_mtime(os.path.join(workspace_dir, ".git", "logs", "HEAD"))
@@ -390,6 +407,13 @@ class MacNativeContextAndTelemetry:
         self.cf.CFArrayGetCount.restype = c_int64
         self.cf.CFArrayGetValueAtIndex.argtypes = [c_void_p, c_int64]
         self.cf.CFArrayGetValueAtIndex.restype = c_void_p
+        self.cf.CFDictionaryGetCount.argtypes = [c_void_p]
+        self.cf.CFDictionaryGetCount.restype = c_int64
+        self.cf.CFDictionaryGetKeysAndValues.argtypes = [
+            c_void_p,
+            POINTER(c_void_p),
+            POINTER(c_void_p),
+        ]
         self.cf.CFDictionaryGetValue.argtypes = [c_void_p, c_void_p]
         self.cf.CFDictionaryGetValue.restype = c_void_p
         self.cf.CFNumberGetValue.argtypes = [c_void_p, c_int32, c_void_p]
@@ -472,6 +496,10 @@ class MacNativeContextAndTelemetry:
         ]
         self.iokit.IORegistryEntryCreateCFProperties.restype = c_int
         self.iokit.IOObjectRelease.argtypes = [c_uint32]
+        self.iokit.IOPMCopyAssertionsStatus.argtypes = [POINTER(c_void_p)]
+        self.iokit.IOPMCopyAssertionsStatus.restype = c_int
+        self.iokit.IOPMCopyAssertionsByProcess.argtypes = [POINTER(c_void_p)]
+        self.iokit.IOPMCopyAssertionsByProcess.restype = c_int
 
         # CoreAudio
         self.ca.AudioObjectGetPropertyData.argtypes = [
@@ -598,6 +626,14 @@ class MacNativeContextAndTelemetry:
         self._ax_sel_range = self._cfstr("AXSelectedTextRange")
         self._ax_vscroll = self._cfstr("AXVerticalScrollBar")
         self._ax_val = self._cfstr("AXValue")
+
+        # IOKit 디스플레이 절전 방지 어서션 키 (Apple Silicon 영상 재생 감지용)
+        self._pm_disp_sleep = self._cfstr("PreventUserIdleDisplaySleep")
+        self._pm_no_disp_sleep = self._cfstr("NoDisplaySleepAssertion")
+        self._pm_assert_true_type = self._cfstr("AssertionTrueType")
+        self._pm_assert_type = self._cfstr("AssertType")
+        self._pm_assert_name = self._cfstr("AssertName")
+        self._pm_proc_name = self._cfstr("Process Name")
 
     def _cfstr(self, s: str) -> c_void_p:
         return self.cf.CFStringCreateWithCString(None, s.encode("utf-8"), 0x08000100)
@@ -1330,7 +1366,7 @@ class MacNativeContextAndTelemetry:
         for priv in MASKED_PRIVATE_APPS:
             if priv in check_str:
                 return f"[Masked:{app_name}]"
-        # 개인정보 최소화: 영어 20자 / 한글 10자 분량만 보존
+        # 개인정보 최소화: 영어 40자 / 한글 20자 분량만 보존 (공백 카운트 제외)
         return truncate_title_for_privacy(title)
 
     # =================================================================
@@ -1368,6 +1404,86 @@ class MacNativeContextAndTelemetry:
         used_pages = int(vm.active_count) + int(vm.wire_count) + int(vm.compressor_page_count)
         pct = (used_pages * self.page_size_bytes / max(1, self.total_ram_bytes)) * 100.0
         return round(min(100.0, max(0.0, pct)), 1)
+
+    def _is_display_video_assertion_active(self) -> int:
+        """
+        IOKit 전원 어서션(PreventUserIdleDisplaySleep / NoDisplaySleepAssertion)을 통해
+        화면에 실제 영상(브라우저 HTMLMediaElement, IINA/VLC/QuickTime 등)이 재생 중인지 판별합니다.
+        - 백그라운드 탭으로 내려간 유튜브 BGM이나 순수 음악 앱(Spotify·Apple Music)은
+          PreventUserIdleDisplaySleep을 걸지 않으므로 자동으로 0이 반환됩니다.
+        - 1단계 IOPMCopyAssertionsStatus에서 전체 상태가 0이면 즉시 반환하여 오버헤드를 최소화합니다.
+        """
+        st_dict = c_void_p()
+        try:
+            if self.iokit.IOPMCopyAssertionsStatus(byref(st_dict)) != 0 or not st_dict.value:
+                return 0
+            any_disp_assert = False
+            for k_ref in (self._pm_disp_sleep, self._pm_no_disp_sleep):
+                v_ref = self.cf.CFDictionaryGetValue(st_dict, k_ref)
+                if v_ref:
+                    flag_val = c_int64(0)
+                    if self.cf.CFNumberGetValue(v_ref, 4, byref(flag_val)) and flag_val.value > 0:
+                        any_disp_assert = True
+                        break
+            if not any_disp_assert:
+                return 0
+        except Exception:
+            return 0
+        finally:
+            if st_dict.value:
+                self.cf.CFRelease(st_dict)
+
+        by_pid = c_void_p()
+        try:
+            if self.iokit.IOPMCopyAssertionsByProcess(byref(by_pid)) != 0 or not by_pid.value:
+                return 0
+            cnt = int(self.cf.CFDictionaryGetCount(by_pid))
+            if cnt <= 0 or cnt > 512:
+                return 0
+            keys = (c_void_p * cnt)()
+            vals = (c_void_p * cnt)()
+            self.cf.CFDictionaryGetKeysAndValues(by_pid, keys, vals)
+            local_buf = ctypes.create_string_buffer(256)
+
+            def _read_str(cf_str_ref: int | c_void_p | None) -> str:
+                ptr = cf_str_ref.value if isinstance(cf_str_ref, c_void_p) else cf_str_ref
+                if not ptr:
+                    return ""
+                if self.cf.CFStringGetCString(ptr, local_buf, 256, 0x08000100):
+                    return local_buf.value.decode("utf-8", errors="ignore")
+                return ""
+
+            for i in range(cnt):
+                pid_num = c_int64(0)
+                if keys[i] and self.cf.CFNumberGetValue(keys[i], 4, byref(pid_num)):
+                    if int(pid_num.value) == self._own_pid:
+                        continue
+                arr = vals[i]
+                if not arr:
+                    continue
+                acnt = int(self.cf.CFArrayGetCount(arr))
+                for j in range(acnt):
+                    ad = self.cf.CFArrayGetValueAtIndex(arr, j)
+                    if not ad:
+                        continue
+                    atype = _read_str(self.cf.CFDictionaryGetValue(ad, self._pm_assert_true_type))
+                    if not atype:
+                        atype = _read_str(self.cf.CFDictionaryGetValue(ad, self._pm_assert_type))
+                    if atype not in ("PreventUserIdleDisplaySleep", "NoDisplaySleepAssertion"):
+                        continue
+                    pname = _read_str(self.cf.CFDictionaryGetValue(ad, self._pm_proc_name)).strip().lower()
+                    if pname in NON_VIDEO_DISPLAY_ASSERT_PROCS:
+                        continue
+                    aname = _read_str(self.cf.CFDictionaryGetValue(ad, self._pm_assert_name)).strip().lower()
+                    if any(skip in aname for skip in ("caffeinate", "amphetamine", "keepingyouawake")):
+                        continue
+                    return 1
+            return 0
+        except Exception:
+            return 0
+        finally:
+            if by_pid.value:
+                self.cf.CFRelease(by_pid)
 
     def capture_system_telemetry(self, ctx_snapshot: dict[str, Any]) -> list[Any]:
         now_mono = time.monotonic()
@@ -1432,7 +1548,15 @@ class MacNativeContextAndTelemetry:
         renderer_util = int(perf.get("Renderer Utilization %", 0) or 0)
         tiler_util = int(perf.get("Tiler Utilization %", 0) or 0)
         gpu_util = max(gpu_util, renderer_util, tiler_util)
-        gpu_video_active = 1 if perf.get("Video Engine Utilization %", 0) else 0
+        # Intel 맥(Video Engine Utilization %) + Apple Silicon 맥(PreventUserIdleDisplaySleep 미디어 어서션) 통합 감지
+        gpu_video_active = (
+            1
+            if (
+                perf.get("Video Engine Utilization %", 0)
+                or self._is_display_video_assertion_active()
+            )
+            else 0
+        )
 
         # 6) 물리 RAM 실사용률(%) & Swap MB
         ram_used_pct = self._get_ram_used_pct()

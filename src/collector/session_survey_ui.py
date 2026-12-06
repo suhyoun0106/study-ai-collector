@@ -52,7 +52,7 @@ PLANNED_TASK_GROUPS: list[tuple[str, str, list[str]]] = [
             "📱 쇼츠·릴스",
             "🌐 웹서핑·쇼핑",
             "📸 SNS",
-            "📚 웹툰·웹소설",
+            "📚 웹툰",
             "🍿 유튜브·영화",
         ],
     ),

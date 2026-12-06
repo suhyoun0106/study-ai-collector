@@ -506,7 +506,7 @@ class WinNativeContextAndTelemetry:
         for priv in MASKED_PRIVATE_APPS:
             if priv in check_str:
                 return f"[Masked:{app_name}]"
-        # 개인정보 최소화: 영어 20자 / 한글 10자 분량만 보존 (도메인·확장자 추론은 원본 제목으로 선계산됨)
+        # 개인정보 최소화: 영어 40자 / 한글 20자 분량만 보존 (공백 카운트 제외) (도메인·확장자 추론은 원본 제목으로 선계산됨)
         return truncate_title_for_privacy(raw_title)
 
     def refresh_main_thread_ui_state(self, now_m: float) -> None:
