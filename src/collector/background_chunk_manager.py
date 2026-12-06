@@ -327,7 +327,7 @@ class BackgroundChunkManager:
         self.chunks_root = self.sessions_root
         os.makedirs(self.sessions_root, exist_ok=True)
 
-        self.subject_nickname = sanitize_folder_tag(subject_nickname, max_chars=16)
+        self.subject_nickname = sanitize_folder_tag(subject_nickname, max_chars=32)
         self.participant_code = participant_code.strip()
         self.max_part_seconds = max(600.0, float(chunk_seconds) if chunk_seconds >= 3600.0 else MAX_SINGLE_SESSION_PART_SEC)
         self.on_chunk_ready_cb = on_chunk_ready_cb
@@ -489,7 +489,7 @@ class BackgroundChunkManager:
     def update_profile(self, subject_nickname: str, participant_code: str) -> None:
         with self._lock:
             if subject_nickname.strip():
-                self.subject_nickname = sanitize_folder_tag(subject_nickname, max_chars=16)
+                self.subject_nickname = sanitize_folder_tag(subject_nickname, max_chars=32)
             self.participant_code = participant_code.strip()
 
     def refresh_ui_on_main_thread(self) -> None:

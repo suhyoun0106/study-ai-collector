@@ -79,6 +79,53 @@ def _open_folder_in_os(folder_path: str) -> None:
         subprocess.Popen(["xdg-open", folder_path])
 
 
+Q1_ROLE_SHORT_TAGS: dict[str, str] = {
+    "컴퓨터 · SW · AI · 데이터 계열": "컴퓨터·SW·AI",
+    "공학 · 자연과학": "공학·자연과학",
+    "상경 · 경영 · 경제 · 금융 계열": "상경·경영·금융",
+    "인문 · 사회 · 어문 · 법학 계열": "인문·사회·법학",
+    "디자인 · 영상 · 예체능 계열": "디자인·영상·예체능",
+    "수험 · 고시 · 자격증 준비": "수험·고시·자격증",
+    "일반 사무 · 기획 · 마케팅 · 운영": "일반사무·기획",
+}
+
+
+def _format_role_tag(q1_role: str) -> str:
+    txt = str(q1_role or "").strip()
+    if not txt:
+        return ""
+    if txt in Q1_ROLE_SHORT_TAGS:
+        return Q1_ROLE_SHORT_TAGS[txt]
+    if txt.startswith("직접입력:"):
+        txt = txt[len("직접입력:") :].strip()
+    txt = txt.replace(" · ", "·").replace("· ", "·").replace(" ·", "·")
+    txt = txt.replace(" 계열", "").strip()
+    return txt
+
+
+def _extract_raw_name(nick: str) -> str:
+    txt = str(nick or "").strip()
+    if not txt:
+        return ""
+    if "_[" in txt and txt.endswith("]"):
+        inner = txt.rsplit("_[", 1)[1][:-1].strip()
+        if inner:
+            return inner
+    if txt.startswith("[") and txt.endswith("]"):
+        inner = txt[1:-1].strip()
+        if inner:
+            return inner
+    return txt
+
+
+def _compose_subject_nickname(raw_name: str, q1_role: str) -> str:
+    clean_name = _extract_raw_name(raw_name)
+    role_tag = _format_role_tag(q1_role)
+    if role_tag and clean_name:
+        return f"{role_tag}_[{clean_name}]"
+    return clean_name or str(raw_name or "").strip()
+
+
 INITIAL_PROFILE_10_QUESTIONS: list[dict[str, Any]] = [
     {
         "key": "q1_role",
@@ -182,7 +229,7 @@ INITIAL_PROFILE_10_QUESTIONS: list[dict[str, Any]] = [
             "카카오톡 · 디스코드 등 메신저 수다",
             "커뮤니티 · 뉴스 · 나무위키 · 쇼핑몰 구경",
             "인스타그램 · X(트위터) · 스레드 피드 보기",
-            "웹툰 · 웹소설 보기",
+            "웹툰 보기",
             "(보조 체크) 단, 카카오톡/디스코드를 팀플 · 업무 연락용으로도 자주 쓴다",
         ],
         "placeholder": "직접 입력 (그 외 자주 하는 딴짓)",
@@ -514,9 +561,15 @@ class StudyCollectorDesktopApp:
             row_p = ttk.Frame(f_prof)
             row_p.pack(fill="x")
 
-            ttk.Label(row_p, text="내 이름/별명:").pack(side="left")
+            ttk.Label(row_p, text="내 아이디/이름:").pack(side="left")
             nick_var = tk.StringVar(value=str(self.user_cfg.get("subject_nickname") or ""))
-            ttk.Entry(row_p, textvariable=nick_var, width=22).pack(side="left", padx=(8, 0))
+            ttk.Entry(row_p, textvariable=nick_var, width=30).pack(side="left", padx=(8, 0))
+            ttk.Label(
+                f_prof,
+                text="※ 질문 1의 답변_[이름] 형식으로 자동 저장됩니다. 이름만 입력해도 됩니다. (예: 컴퓨터·SW·AI_[한수현])",
+                font=(self.font_name, 9),
+                foreground="#475569",
+            ).pack(anchor="w", pady=(6, 0))
 
             agree_var = tk.BooleanVar(value=False)
 
@@ -535,9 +588,13 @@ class StudyCollectorDesktopApp:
             chk.pack(anchor="w", pady=(8, 8))
 
             def _on_agree_start() -> None:
-                nick = nick_var.get().strip()
+                raw_input = nick_var.get().strip()
+                raw_name = _extract_raw_name(raw_input)
+                prev_q1 = str((self.user_cfg.get("initial_profile_10q") or {}).get("q1_role") or "")
+                nick = _compose_subject_nickname(raw_name, prev_q1) if prev_q1 else raw_input
                 pcode = str(self.app_cfg.get("default_participant_code") or "coffee12")
                 self.user_cfg["consent_agreed"] = True
+                self.user_cfg["subject_raw_name"] = raw_name
                 self.user_cfg["subject_nickname"] = nick
                 self.user_cfg["participant_code"] = pcode
                 self.user_cfg["app_stage"] = "profile_10q"
@@ -1027,7 +1084,18 @@ class StudyCollectorDesktopApp:
                     answers[qk] = next(iter(st["selected"]), "")
 
             self.user_cfg["initial_profile_10q"] = answers
+            # 질문 1(직군) 답변 + [이름] 형식으로 참여자 아이디 자동 조합 (예: 컴퓨터·SW·AI_[한수현])
+            raw_name = _extract_raw_name(
+                str(self.user_cfg.get("subject_raw_name") or self.user_cfg.get("subject_nickname") or "참여자")
+            )
+            q1_val = str(answers.get("q1_role") or "")
+            composed_nick = _compose_subject_nickname(raw_name, q1_val)
+            self.user_cfg["subject_raw_name"] = raw_name
+            self.user_cfg["subject_nickname"] = composed_nick
+            pcode = str(self.user_cfg.get("participant_code") or self.app_cfg.get("default_participant_code") or "coffee12")
             self._save_user_settings()
+            self.manager.update_profile(composed_nick, pcode)
+            self.uploader.update_endpoints(participant_code=pcode, subject_nickname=composed_nick)
             self.manager.set_initial_profile_10q(answers)
             self.manager.set_survey_ui_open(False)
 
@@ -1100,7 +1168,7 @@ class StudyCollectorDesktopApp:
         self._lbl_setup_title.pack(anchor="w")
         tk.Label(
             banner,
-            text="아래 3가지를 순서대로 해보고 체크한 뒤 완료 버튼을 누르면 테스트 수집이 멈추고 클라우드 전송 여부를 확인합니다.",
+            text="아래 3단계를 순서대로 수행하고 체크한 뒤 완료 버튼을 누르면 테스트 수집이 멈추고 클라우드 전송 여부를 확인합니다.",
             bg="#EFF6FF",
             fg="#1D4ED8",
             font=(self.font_name, 10),
@@ -1120,9 +1188,18 @@ class StudyCollectorDesktopApp:
         f_chk.pack(fill="x", pady=6)
 
         checklist_items = [
-            ("step1_youtube", "1. 브라우저에서 유튜브 영상 1개 잠깐 재생해보기 (소리 켜고 10초+)"),
-            ("step2_news_copy", "2. 뉴스 기사 스크롤해서 읽다가 문장 하나 드래그해 복사하기 (Cmd+C / Ctrl+C)"),
-            ("step3_memo_paste", "3. 메모 앱에 기사 붙여넣고 영어, 한글 번갈아 한두 줄 적어보기 (Cmd+V / Ctrl+V)"),
+            (
+                "step1_youtube",
+                "1단계. 브라우저에서 유튜브 영상을 소리 켜고 10초 이상 재생하기 (손 떼고 시청)",
+            ),
+            (
+                "step2_news_ai_summary",
+                "2단계. 영상을 끄지 말고 새 탭에서 뉴스 기사를 드래그 복사(Cmd/Ctrl+C)해 AI에게 요약 시키기",
+            ),
+            (
+                "step3_memo_kor_eng",
+                '3단계. AI 요약본을 메모장에 붙여넣고(Cmd/Ctrl+V) 한글 "안녕하세요" / 영어 "Hello" 직접 치기',
+            ),
         ]
         self._setup_check_vars = {}
 
@@ -1903,9 +1980,15 @@ class StudyCollectorDesktopApp:
         frm = ttk.Frame(dlg, padding=16)
         frm.pack(fill="both", expand=True)
 
-        ttk.Label(frm, text="참여자 이름/별명:").grid(row=0, column=0, sticky="w", pady=4)
+        ttk.Label(frm, text="참여자 아이디 (질문1_[이름]):").grid(row=0, column=0, sticky="w", pady=4)
         v_nick = tk.StringVar(value=str(self.user_cfg.get("subject_nickname") or ""))
         ttk.Entry(frm, textvariable=v_nick, width=38).grid(row=0, column=1, sticky="ew", padx=6, pady=4)
+        ttk.Label(
+            frm,
+            text="예: 컴퓨터·SW·AI_[한수현]",
+            font=(self.font_name, 8),
+            foreground="#64748B",
+        ).grid(row=0, column=2, sticky="w", padx=(2, 0))
 
         ttk.Label(frm, text="참여코드:").grid(row=1, column=0, sticky="w", pady=4)
         v_code = tk.StringVar(value=str(self.user_cfg.get("participant_code") or "STUDY2026"))
@@ -1921,6 +2004,7 @@ class StudyCollectorDesktopApp:
             nick = v_nick.get().strip() or "참여자"
             code = v_code.get().strip() or "STUDY2026"
             b_url = v_url.get().strip()
+            self.user_cfg["subject_raw_name"] = _extract_raw_name(nick)
             self.user_cfg["subject_nickname"] = nick
             self.user_cfg["participant_code"] = code
             self.user_cfg["broker_upload_url"] = b_url

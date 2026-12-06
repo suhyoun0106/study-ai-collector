@@ -496,8 +496,8 @@ def _base_zone_for_windows_vk(vk_code: int) -> tuple[str, str]:
     return ("OTHER_KEY", "Other")
 
 
-# 창 제목 개인정보 최소화: 영어(반각) 20자 / 한글(전각) 10자 분량만 보존
-TITLE_WIDTH_BUDGET = 20
+# 창 제목 개인정보 최소화: 영어(반각) 40자 / 한글(전각) 20자 분량만 보존 (공백은 카운트 제외)
+TITLE_WIDTH_BUDGET = 40
 
 
 def _char_display_width(ch: str) -> int:
@@ -508,8 +508,9 @@ def _char_display_width(ch: str) -> int:
 def truncate_title_for_privacy(title: str, width_budget: int = TITLE_WIDTH_BUDGET) -> str:
     """
     창 제목을 개인정보 보호를 위해 앞부분만 짧게 남깁니다.
-      - 영어/숫자/기호만 있으면 최대 20자, 한글만 있으면 최대 10자 (한글 1자 = 영어 2자 폭)
-      - 한영 혼합 시 폭 합계 20 이내까지만 보존 (예: "보고서_final_v2" → "보고서_final_v2"[:폭20])
+      - 영어/숫자/기호만 있으면 최대 40자, 한글만 있으면 최대 20자 (한글 1자 = 영어 2자 폭)
+      - 한영 혼합 시 폭 합계 40 이내까지만 보존
+      - 공백(스페이스·탭 등)은 글자 수 카운트에서 제외하되 원문 띄어쓰기는 그대로 유지
       - 줄바꿈 제거, NFC 정규화(macOS 자소분리 한글 대응), `[Masked:...]` 마스킹 태그는 그대로 유지
     """
     if not title:
@@ -520,6 +521,9 @@ def truncate_title_for_privacy(title: str, width_budget: int = TITLE_WIDTH_BUDGE
     out: list[str] = []
     used = 0
     for ch in t:
+        if ch.isspace():
+            out.append(ch)
+            continue
         w = _char_display_width(ch)
         if used + w > width_budget:
             break
@@ -528,8 +532,8 @@ def truncate_title_for_privacy(title: str, width_budget: int = TITLE_WIDTH_BUDGE
     return "".join(out).rstrip()
 
 
-def sanitize_folder_tag(tag_str: str, max_chars: int = 24) -> str:
-    cleaned = re.sub(r"[^\w가-힣\-]", "_", tag_str.strip())
+def sanitize_folder_tag(tag_str: str, max_chars: int = 32) -> str:
+    cleaned = re.sub(r"[^\w가-힣\-·\[\]]", "_", tag_str.strip())
     cleaned = re.sub(r"_+", "_", cleaned).strip("_")
     return cleaned[:max_chars] if cleaned else "세션"
 
