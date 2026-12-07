@@ -227,6 +227,37 @@ class _CrossPlatformGapTracker:
             self.last_input_ns = now_ns
             self.last_input_wall = now_wall
 
+    def add_live_bookmark(self, now_ns: int) -> None:
+        now_wall = datetime.now().strftime("%H:%M:%S")
+        with self._lock:
+            self.bookmarks.append(
+                {
+                    "trigger_type": "live_bookmark",
+                    "start_time": now_wall,
+                    "end_time": now_wall,
+                    "start_mono_ns": now_ns,
+                    "end_mono_ns": now_ns,
+                    "duration_sec": 0.0,
+                    "active_app": self.curr_app,
+                    "window_title": self.curr_title,
+                }
+            )
+            if len(self.bookmarks) > 200:
+                self.bookmarks = self.bookmarks[-200:]
+        try:
+            if IS_WIN:
+                import winsound
+
+                winsound.MessageBeep(winsound.MB_OK)
+            elif IS_MAC and os.path.exists("/System/Library/Sounds/Tink.aiff"):
+                subprocess.Popen(
+                    ["/usr/bin/afplay", "/System/Library/Sounds/Tink.aiff"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+        except Exception:
+            pass
+
     def snapshot_since(
         self, start_mono_ns: int, now_mono: float, now_ns: int
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:

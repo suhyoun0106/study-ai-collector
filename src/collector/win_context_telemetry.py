@@ -107,30 +107,114 @@ TERMINAL_EXES = {
 }
 
 TITLE_DOMAIN_HINTS: list[tuple[tuple[str, ...], str, str]] = [
-    # 검색 결과 페이지 우선 매칭 ("유튜브 - Google 검색" 등이 youtube.com으로 오인식되는 것 방지)
+    # 1) 검색 결과 페이지 최우선 매칭 ("유튜브 - Google 검색" 등이 영상/쇼핑 도메인으로 오인식되는 것 방지)
     (("google 검색", "google search", " - google"), "google.com", "/search"),
     (("naver 통합검색", "네이버 통합검색", " : 네이버 검색"), "search.naver.com", "/search"),
-    (("youtube shorts", "#shorts"), "youtube.com", "/shorts"),
-    (("youtube", "유튜브"), "youtube.com", "/watch"),
-    (("chatgpt",), "chatgpt.com", ""),
-    (("claude",), "claude.ai", ""),
-    (("gemini",), "gemini.google.com", ""),
-    (("perplexity",), "perplexity.ai", ""),
+    ((" - bing",), "bing.com", "/search"),
+    ((" at duckduckgo", "duckduckgo"), "duckduckgo.com", "/search"),
+    # 2) Google / Naver 세부 서비스 (포털 일반 매칭보다 반드시 선행)
+    (("google scholar", "구글 학술검색"), "scholar.google.com", "/scholar"),
+    (("google ai studio", "aistudio"), "aistudio.google.com", ""),
+    (("google colab", "colaboratory"), "colab.research.google.com", ""),
     (("google docs", "google 문서"), "docs.google.com", "/document"),
     (("google slides", "google 프레젠테이션"), "docs.google.com", "/presentation"),
     (("google sheets", "google 스프레드시트"), "docs.google.com", "/spreadsheets"),
     (("naver 웹툰", "네이버 웹툰"), "comic.naver.com", "/webtoon"),
-    (("네이버", "naver"), "naver.com", ""),
-    (("나무위키", "namuwiki"), "namu.wiki", "/w"),
-    (("에브리타임", "everytime"), "everytime.kr", ""),
-    (("github",), "github.com", ""),
-    (("stack overflow",), "stackoverflow.com", "/questions"),
-    (("인프런", "inflearn"), "inflearn.com", ""),
+    (("네이버 시리즈", "naver series"), "series.naver.com", ""),
+    (("네이버 쇼핑", "네이버플러스 스토어", "스마트스토어"), "shopping.naver.com", ""),
+    (("네이버 뉴스", "naver news"), "news.naver.com", ""),
+    (("네이버 블로그", "naver blog"), "blog.naver.com", ""),
+    (("치지직", "chzzk"), "chzzk.naver.com", ""),
+    # 3) 영상 · 음악 · 숏폼 · OTT (YouTube Music BGM을 일반 YouTube보다 먼저 분리)
+    (("youtube music", "유튜브 뮤직"), "music.youtube.com", ""),
+    (("youtube shorts", "#shorts"), "youtube.com", "/shorts"),
+    (("youtube", "유튜브"), "youtube.com", "/watch"),
+    (("쿠팡플레이", "coupang play"), "coupangplay.com", "/watch"),
     (("netflix", "넷플릭스"), "netflix.com", "/watch"),
+    (("티빙", "tving"), "tving.com", "/watch"),
+    (("웨이브", "wavve"), "wavve.com", "/watch"),
+    (("디즈니+", "disney+"), "disneyplus.com", "/watch"),
+    (("트위치", "twitch"), "twitch.tv", ""),
+    (("아프리카tv", "soop"), "sooplive.co.kr", ""),
+    # 4) 웹 AI 서비스 (C4 / C9)
+    (("chatgpt",), "chatgpt.com", ""),
+    (("claude",), "claude.ai", ""),
+    (("gemini", "제미나이"), "gemini.google.com", ""),
+    (("perplexity", "퍼플렉시티"), "perplexity.ai", ""),
+    (("deepseek", "딥시크"), "deepseek.com", ""),
+    (("microsoft copilot", "copilot"), "copilot.microsoft.com", ""),
+    (("뤼튼", "wrtn"), "wrtn.ai", ""),
+    (("poe - ", " - poe"), "poe.com", ""),
+    # 5) 학술 논문 · 공식 기술문서 · 개발 블로그 (C5 리서치 / C6 정독)
+    (("arxiv",), "arxiv.org", "/abs"),
+    (("pubmed",), "pubmed.ncbi.nlm.nih.gov", ""),
+    (("semantic scholar",), "semanticscholar.org", ""),
+    (("ieee xplore", " - ieee"), "ieee.org", ""),
+    (("sciencedirect",), "sciencedirect.com", ""),
+    (("springer",), "springer.com", ""),
+    (("dbpia", "디비피아"), "dbpia.co.kr", ""),
+    (("riss", "학술연구정보서비스"), "riss.kr", ""),
+    (("kci", "한국학술지인용색인"), "kci.go.kr", ""),
+    (("mdn web docs", " - mdn"), "developer.mozilla.org", "/docs"),
+    (("python 3.", "python documentation"), "docs.python.org", "/3"),
+    (("pytorch",), "pytorch.org", "/docs"),
+    (("tensorflow",), "tensorflow.org", ""),
+    (("hugging face", "huggingface"), "huggingface.co", ""),
+    (("read the docs", "readthedocs"), "readthedocs.io", ""),
+    (("위키독스", "wikidocs"), "wikidocs.net", ""),
+    (("stack overflow", "stackoverflow"), "stackoverflow.com", "/questions"),
+    (("owasp",), "owasp.org", ""),
+    (("kisa", "한국인터넷진흥원", "보호나라"), "kisa.or.kr", ""),
+    (("velog", "벨로그"), "velog.io", ""),
+    (("tistory", "티스토리"), "tistory.com", ""),
+    ((" - medium", "medium.com"), "medium.com", ""),
+    (("위키백과", "wikipedia"), "wikipedia.org", "/wiki"),
+    # 6) 코드 저장소 · 노트북 (X1~X4)
+    (("github", "깃허브"), "github.com", ""),
+    (("gitlab",), "gitlab.com", ""),
+    (("bitbucket",), "bitbucket.org", ""),
+    (("kaggle",), "kaggle.com", ""),
+    # 7) 온라인 강의 플랫폼 (C7)
+    (("인프런", "inflearn"), "inflearn.com", ""),
+    (("coursera", "코세라"), "coursera.org", ""),
+    (("udemy", "유데미"), "udemy.com", ""),
+    (("패스트캠퍼스", "fastcampus"), "fastcampus.co.kr", ""),
+    (("부스트코스", "boostcourse"), "boostcourse.org", ""),
+    (("kocw",), "kocw.net", ""),
+    (("k-mooc", "케이무크"), "kmooc.kr", ""),
+    # 8) 웹툰 · SNS (D5 / D4 / D2)
+    (("카카오웹툰", "kakao webtoon"), "webtoon.kakao.com", ""),
+    (("카카오페이지", "kakaopage"), "page.kakao.com", ""),
+    (("리디", "ridibooks"), "ridibooks.com", ""),
     (("instagram", "인스타그램"), "instagram.com", ""),
+    ((" / x", " on x:", "트위터", "twitter"), "x.com", ""),
+    (("threads", "스레드"), "threads.net", ""),
+    (("tiktok", "틱톡"), "tiktok.com", ""),
+    (("facebook", "페이스북"), "facebook.com", ""),
+    # 9) 커뮤니티 · 위키 · 쇼핑 (D3 웹 서핑)
+    (("나무위키", "namuwiki"), "namu.wiki", "/w"),
+    (("디시인사이드", "갤러리 - ", "마이너 갤러리"), "dcinside.com", ""),
+    (("에펨코리아", "펨코", "fmkorea"), "fmkorea.com", ""),
+    (("더쿠", "theqoo"), "theqoo.net", ""),
+    (("루리웹", "ruliweb"), "ruliweb.com", ""),
+    (("클리앙", "clien"), "clien.net", ""),
+    (("인벤", "inven"), "inven.co.kr", ""),
+    (("에브리타임", "everytime"), "everytime.kr", ""),
+    (("블라인드", "teamblind"), "teamblind.com", ""),
+    (("reddit", " : r/"), "reddit.com", "/r"),
     (("쿠팡", "coupang"), "coupang.com", ""),
     (("무신사", "musinsa"), "musinsa.com", ""),
     (("올리브영", "oliveyoung"), "oliveyoung.co.kr", ""),
+    (("29cm",), "29cm.co.kr", ""),
+    (("마켓컬리", "컬리 - ", "kurly"), "kurly.com", ""),
+    (("알리익스프레스", "aliexpress"), "aliexpress.com", ""),
+    (("11번가",), "11st.co.kr", ""),
+    (("g마켓", "지마켓", "gmarket"), "gmarket.co.kr", ""),
+    (("다나와", "danawa"), "danawa.com", ""),
+    (("당근", "daangn"), "daangn.com", ""),
+    # 10) 일반 포털 메인 폴백
+    (("네이버", "naver"), "naver.com", ""),
+    (("다음 뉴스", " - daum"), "daum.net", ""),
 ]
 
 # 창 제목에서 실제 파일 확장자로 인정할 화이트리스트 (URL 도메인 'www.google.com', 'news.kbs.co.kr' 오인식 차단)
@@ -296,9 +380,151 @@ class WinNativeContextAndTelemetry:
             self.psapi = ctypes.windll.psapi
             self.imm32 = ctypes.windll.imm32
             self.advapi32 = ctypes.windll.advapi32
+            self.ole32 = ctypes.windll.ole32
+            self._setup_win32_signatures()
             self._init_cursors()
             self._self_elevated = self._check_pid_elevated(os.getpid()) == 1
             self._prime_cpu_counters()
+
+    def _setup_win32_signatures(self) -> None:
+        if not IS_WINDOWS:
+            return
+        self._WNDENUMPROC = ctypes.WINFUNCTYPE(c_int, c_void_p, c_size_t)
+        self._MONENUMPROC = ctypes.WINFUNCTYPE(c_int, c_void_p, c_void_p, POINTER(RECT), c_size_t)
+
+        # user32
+        self.user32.LoadCursorW.argtypes = [c_void_p, c_void_p]
+        self.user32.LoadCursorW.restype = c_void_p
+        self.user32.GetCursorInfo.argtypes = [POINTER(CURSORINFO)]
+        self.user32.GetCursorInfo.restype = c_int
+        self.user32.WindowFromPoint.argtypes = [POINT]
+        self.user32.WindowFromPoint.restype = c_void_p
+        self.user32.GetForegroundWindow.argtypes = []
+        self.user32.GetForegroundWindow.restype = c_void_p
+        self.user32.GetWindowThreadProcessId.argtypes = [c_void_p, POINTER(c_uint32)]
+        self.user32.GetWindowThreadProcessId.restype = c_uint32
+        self.user32.GetGUIThreadInfo.argtypes = [c_uint32, POINTER(GUITHREADINFO)]
+        self.user32.GetGUIThreadInfo.restype = c_int
+        self.user32.SendMessageTimeoutW.argtypes = [
+            c_void_p,
+            c_uint,
+            c_size_t,
+            c_size_t,
+            c_uint,
+            c_uint,
+            POINTER(c_size_t),
+        ]
+        self.user32.SendMessageTimeoutW.restype = c_size_t
+        self.user32.OpenInputDesktop.argtypes = [c_uint32, c_int, c_uint32]
+        self.user32.OpenInputDesktop.restype = c_void_p
+        self.user32.GetUserObjectInformationW.argtypes = [
+            c_void_p,
+            c_int,
+            c_void_p,
+            c_uint32,
+            POINTER(c_uint32),
+        ]
+        self.user32.GetUserObjectInformationW.restype = c_int
+        self.user32.CloseDesktop.argtypes = [c_void_p]
+        self.user32.CloseDesktop.restype = c_int
+        self.user32.GetWindowTextLengthW.argtypes = [c_void_p]
+        self.user32.GetWindowTextLengthW.restype = c_int
+        self.user32.GetWindowTextW.argtypes = [c_void_p, c_wchar_p, c_int]
+        self.user32.GetWindowTextW.restype = c_int
+        self.user32.IsWindowVisible.argtypes = [c_void_p]
+        self.user32.IsWindowVisible.restype = c_int
+        self.user32.IsIconic.argtypes = [c_void_p]
+        self.user32.IsIconic.restype = c_int
+        self.user32.GetWindowRect.argtypes = [c_void_p, POINTER(RECT)]
+        self.user32.GetWindowRect.restype = c_int
+        self.user32.EnumWindows.argtypes = [self._WNDENUMPROC, c_size_t]
+        self.user32.EnumWindows.restype = c_int
+        self.user32.MonitorFromWindow.argtypes = [c_void_p, c_uint32]
+        self.user32.MonitorFromWindow.restype = c_void_p
+        self.user32.GetMonitorInfoW.argtypes = [c_void_p, POINTER(MONITORINFO)]
+        self.user32.GetMonitorInfoW.restype = c_int
+        self.user32.EnumDisplayMonitors.argtypes = [
+            c_void_p,
+            c_void_p,
+            self._MONENUMPROC,
+            c_size_t,
+        ]
+        self.user32.EnumDisplayMonitors.restype = c_int
+        self.user32.GetSystemMetrics.argtypes = [c_int]
+        self.user32.GetSystemMetrics.restype = c_int
+        self.user32.GetWindow.argtypes = [c_void_p, c_uint]
+        self.user32.GetWindow.restype = c_void_p
+        self.user32.GetClipboardSequenceNumber.argtypes = []
+        self.user32.GetClipboardSequenceNumber.restype = c_uint32
+
+        # imm32
+        self.imm32.ImmGetDefaultIMEWnd.argtypes = [c_void_p]
+        self.imm32.ImmGetDefaultIMEWnd.restype = c_void_p
+
+        # kernel32
+        self.kernel32.GetSystemTimes.argtypes = [
+            POINTER(FILETIME),
+            POINTER(FILETIME),
+            POINTER(FILETIME),
+        ]
+        self.kernel32.GetSystemTimes.restype = c_int
+        self.kernel32.OpenProcess.argtypes = [c_uint32, c_int, c_uint32]
+        self.kernel32.OpenProcess.restype = c_void_p
+        self.kernel32.CloseHandle.argtypes = [c_void_p]
+        self.kernel32.CloseHandle.restype = c_int
+        self.kernel32.GetLastError.argtypes = []
+        self.kernel32.GetLastError.restype = c_uint32
+        self.kernel32.QueryFullProcessImageNameW.argtypes = [
+            c_void_p,
+            c_uint32,
+            c_wchar_p,
+            POINTER(c_uint32),
+        ]
+        self.kernel32.QueryFullProcessImageNameW.restype = c_int
+        self.kernel32.GetProcessTimes.argtypes = [
+            c_void_p,
+            POINTER(FILETIME),
+            POINTER(FILETIME),
+            POINTER(FILETIME),
+            POINTER(FILETIME),
+        ]
+        self.kernel32.GetProcessTimes.restype = c_int
+        self.kernel32.GetSystemPowerStatus.argtypes = [POINTER(SYSTEM_POWER_STATUS)]
+        self.kernel32.GetSystemPowerStatus.restype = c_int
+        self.kernel32.GlobalMemoryStatusEx.argtypes = [POINTER(MEMORYSTATUSEX)]
+        self.kernel32.GlobalMemoryStatusEx.restype = c_int
+
+        # advapi32 & psapi
+        self.advapi32.OpenProcessToken.argtypes = [c_void_p, c_uint32, POINTER(c_void_p)]
+        self.advapi32.OpenProcessToken.restype = c_int
+        self.advapi32.GetTokenInformation.argtypes = [
+            c_void_p,
+            c_int,
+            c_void_p,
+            c_uint32,
+            POINTER(c_uint32),
+        ]
+        self.advapi32.GetTokenInformation.restype = c_int
+        self.psapi.GetProcessMemoryInfo.argtypes = [
+            c_void_p,
+            POINTER(PROCESS_MEMORY_COUNTERS),
+            c_uint32,
+        ]
+        self.psapi.GetProcessMemoryInfo.restype = c_int
+
+        # ole32
+        self.ole32.CoInitializeEx.argtypes = [c_void_p, c_uint32]
+        self.ole32.CoInitializeEx.restype = c_long
+        self.ole32.CoUninitialize.argtypes = []
+        self.ole32.CoUninitialize.restype = None
+        self.ole32.CoCreateInstance.argtypes = [
+            POINTER(GUID),
+            c_void_p,
+            c_uint32,
+            POINTER(GUID),
+            POINTER(c_void_p),
+        ]
+        self.ole32.CoCreateInstance.restype = c_long
 
     def _compute_env_hash(self) -> str:
         try:
@@ -397,8 +623,8 @@ class WinNativeContextAndTelemetry:
             return (1, 0)
         buf = ctypes.create_unicode_buffer(64)
         needed = c_uint32(0)
-        self.user32.GetUserObjectInformationW(hdesk, 2, buf, sizeof(buf), byref(needed))
-        self.user32.CloseDesktop(hdesk)
+        self.user32.GetUserObjectInformationW(c_void_p(hdesk), 2, buf, sizeof(buf), byref(needed))
+        self.user32.CloseDesktop(c_void_p(hdesk))
         desk_name = buf.value.lower()
         if desk_name and desk_name != "default":
             return (1, 1 if "winlogon" in desk_name else 0)
@@ -428,7 +654,7 @@ class WinNativeContextAndTelemetry:
         elevated = 0
         htok = c_void_p()
         try:
-            if self.advapi32.OpenProcessToken(hproc, 0x0008, byref(htok)) and htok:
+            if self.advapi32.OpenProcessToken(c_void_p(hproc), 0x0008, byref(htok)) and htok:
                 elev_val = c_uint32(0)
                 ret_len = c_uint32(0)
                 # TokenElevation = 20
@@ -438,7 +664,7 @@ class WinNativeContextAndTelemetry:
                     elevated = 1 if (elev_val.value != 0 and not self._self_elevated) else 0
                 self.kernel32.CloseHandle(htok)
         finally:
-            self.kernel32.CloseHandle(hproc)
+            self.kernel32.CloseHandle(c_void_p(hproc))
         return elevated
 
     def _get_proc_exe_and_name(self, pid: int) -> tuple[str, str]:
@@ -451,13 +677,13 @@ class WinNativeContextAndTelemetry:
         try:
             buf = ctypes.create_unicode_buffer(520)
             sz = c_uint32(520)
-            if self.kernel32.QueryFullProcessImageNameW(hproc, 0, buf, byref(sz)):
+            if self.kernel32.QueryFullProcessImageNameW(c_void_p(hproc), 0, buf, byref(sz)):
                 full_path = buf.value
                 exe_base = os.path.basename(full_path).lower()
                 stem = os.path.splitext(os.path.basename(full_path))[0]
                 return (exe_base, stem)
         finally:
-            self.kernel32.CloseHandle(hproc)
+            self.kernel32.CloseHandle(c_void_p(hproc))
         return ("unknown.exe", "Unknown")
 
     def _get_window_title(self, hwnd: int) -> str:
@@ -522,32 +748,34 @@ class WinNativeContextAndTelemetry:
         if not IS_WINDOWS:
             return
         z_list: list[dict[str, Any]] = []
-        WNDENUMPROC = ctypes.WINFUNCTYPE(c_int, c_void_p, c_size_t)
 
         def _enum_cb(hwnd: int, _lparam: int) -> int:
             if len(z_list) >= 8:
                 return 0
-            if self.user32.IsWindowVisible(hwnd) and not self.user32.IsIconic(hwnd):
+            if not hwnd:
+                return 1
+            hw_ptr = c_void_p(hwnd)
+            if self.user32.IsWindowVisible(hw_ptr) and not self.user32.IsIconic(hw_ptr):
                 rc = RECT()
-                self.user32.GetWindowRect(hwnd, byref(rc))
+                self.user32.GetWindowRect(hw_ptr, byref(rc))
                 w = rc.right - rc.left
                 h = rc.bottom - rc.top
                 if w >= 120 and h >= 80:
                     pid_val = c_uint32(0)
-                    self.user32.GetWindowThreadProcessId(hwnd, byref(pid_val))
+                    self.user32.GetWindowThreadProcessId(hw_ptr, byref(pid_val))
                     app_id, _ = self._get_proc_exe_and_name(pid_val.value)
                     z_list.append({"id": int(hwnd), "app": app_id, "w": w, "h": h})
             return 1
 
-        self.user32.EnumWindows(WNDENUMPROC(_enum_cb), 0)
+        self.user32.EnumWindows(self._WNDENUMPROC(_enum_cb), 0)
         self._cached_zstack_json = json.dumps(z_list, separators=(",", ":"))
 
         # EnumDisplayMonitors로 개별 모니터(1~N대) 좌표·해상도·주모니터 여부 전수 수집 (macOS displays_json 규격 통일)
         disp_list: list[dict[str, Any]] = []
         try:
-            MONENUMPROC = ctypes.WINFUNCTYPE(c_int, c_void_p, c_void_p, POINTER(RECT), c_size_t)
-
             def _mon_cb(hmon: int, _hdc: int, _lprc: Any, _data: int) -> int:
+                if not hmon:
+                    return 1
                 mi = MONITORINFO()
                 mi.cbSize = sizeof(MONITORINFO)
                 if self.user32.GetMonitorInfoW(c_void_p(hmon), byref(mi)):
@@ -568,7 +796,7 @@ class WinNativeContextAndTelemetry:
                     )
                 return 1
 
-            self.user32.EnumDisplayMonitors(None, None, MONENUMPROC(_mon_cb), 0)
+            self.user32.EnumDisplayMonitors(None, None, self._MONENUMPROC(_mon_cb), 0)
         except Exception:
             disp_list = []
 
@@ -666,7 +894,7 @@ class WinNativeContextAndTelemetry:
             if hmon:
                 mi = MONITORINFO()
                 mi.cbSize = sizeof(MONITORINFO)
-                if self.user32.GetMonitorInfoW(hmon, byref(mi)):
+                if self.user32.GetMonitorInfoW(c_void_p(hmon), byref(mi)):
                     mw = mi.rcMonitor.right - mi.rcMonitor.left
                     mh = mi.rcMonitor.bottom - mi.rcMonitor.top
                     if win_w >= mw and win_h >= mh:
@@ -745,7 +973,7 @@ class WinNativeContextAndTelemetry:
         try:
             ct, et, kt, ut = FILETIME(), FILETIME(), FILETIME(), FILETIME()
             now_m = time.perf_counter()
-            if self.kernel32.GetProcessTimes(hproc, byref(ct), byref(et), byref(kt), byref(ut)):
+            if self.kernel32.GetProcessTimes(c_void_p(hproc), byref(ct), byref(et), byref(kt), byref(ut)):
                 ticks = _ft_to_u64(kt) + _ft_to_u64(ut)
                 prev = self._prev_proc_ticks.get(pid)
                 if prev is not None:
@@ -756,19 +984,23 @@ class WinNativeContextAndTelemetry:
                 self._prev_proc_ticks[pid] = (ticks, now_m)
             pmc = PROCESS_MEMORY_COUNTERS()
             pmc.cb = sizeof(PROCESS_MEMORY_COUNTERS)
-            if self.psapi.GetProcessMemoryInfo(hproc, byref(pmc), pmc.cb):
+            if self.psapi.GetProcessMemoryInfo(c_void_p(hproc), byref(pmc), pmc.cb):
                 mem_mb = round(pmc.WorkingSetSize / (1024.0 * 1024.0), 1)
         finally:
-            self.kernel32.CloseHandle(hproc)
+            self.kernel32.CloseHandle(c_void_p(hproc))
         return (cpu_pct, mem_mb, 1)
 
     def _is_windows_audio_playing(self) -> int:
         """WASAPI IAudioMeterInformation COM 인터페이스로 현재 스피커 출력 파형 유무를 감지합니다."""
         if not IS_WINDOWS:
             return 0
+        need_uninit = False
         try:
-            ole32 = ctypes.windll.ole32
-            ole32.CoInitializeEx(None, 0)
+            # S_OK(0) 또는 S_FALSE(1) 반환 시 반드시 CoUninitialize() 쌍 호출 필요
+            # RPC_E_CHANGED_MODE(-2147417850)는 이미 STA로 초기화된 스레드이므로 해제하지 않고 진행
+            hr_init = int(self.ole32.CoInitializeEx(None, 0))
+            if hr_init in (0, 1):
+                need_uninit = True
             CLSID_MMDeviceEnumerator = GUID(
                 0xBCDE0395, 0xE52F, 0x467C, (c_ubyte * 8)(0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E)
             )
@@ -779,7 +1011,7 @@ class WinNativeContextAndTelemetry:
                 0xC02216F6, 0x8C67, 0x4B5B, (c_ubyte * 8)(0x9D, 0x00, 0xD0, 0x08, 0xE7, 0x3E, 0x00, 0x64)
             )
             p_enum = c_void_p()
-            hr = ole32.CoCreateInstance(
+            hr = self.ole32.CoCreateInstance(
                 byref(CLSID_MMDeviceEnumerator),
                 None,
                 23,
@@ -820,6 +1052,12 @@ class WinNativeContextAndTelemetry:
             return 1 if peak.value > 0.0005 else 0
         except Exception:
             return 0
+        finally:
+            if need_uninit:
+                try:
+                    self.ole32.CoUninitialize()
+                except Exception:
+                    pass
 
     def capture_system_telemetry(self, front_ctx: dict[str, Any]) -> list[Any]:
         now_ns = time.perf_counter_ns()
@@ -866,7 +1104,35 @@ class WinNativeContextAndTelemetry:
 
         audio_on = self._is_windows_audio_playing()
         dom_low = str(front_ctx.get("url_domain", "")).lower()
-        vdec_on = 1 if (audio_on and any(v in dom_low for v in ("youtube", "netflix", "inflearn", "tving"))) else 0
+        is_pure_music = (dom_low == "music.youtube.com") or any(
+            m in app_id for m in ("spotify", "melon", "applemusic", "itunes", "foobar2000")
+        )
+        is_video_site = any(
+            v in dom_low
+            for v in (
+                "youtube.com",
+                "netflix",
+                "inflearn",
+                "tving",
+                "wavve",
+                "coupangplay",
+                "disneyplus",
+                "chzzk",
+                "twitch",
+                "sooplive",
+                "tiktok",
+                "coursera",
+                "udemy",
+                "fastcampus",
+                "boostcourse",
+                "kocw",
+                "kmooc",
+            )
+        )
+        is_video_player_app = any(
+            vp in app_id for vp in ("potplayer", "vlc", "mpv", "kmplayer", "gom", "wmplayer")
+        )
+        vdec_on = 1 if (audio_on and not is_pure_music and (is_video_site or is_video_player_app)) else 0
 
         _uac, locked = self._is_uac_or_locked_desktop()
         clip_seq = int(self.user32.GetClipboardSequenceNumber())

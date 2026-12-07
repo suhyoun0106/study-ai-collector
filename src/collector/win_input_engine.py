@@ -183,20 +183,75 @@ class WinRawInputCaptureEngine:
         if not IS_WINDOWS or self._running:
             return
         self._running = True
-        self._thread = threading.Thread(target=self._win_loop, daemon=True)
+        ready_evt = threading.Event()
+        self._thread = threading.Thread(target=self._win_loop, args=(ready_evt,), daemon=True)
         self._thread.start()
+        ready_evt.wait(timeout=2.0)
 
     def stop(self) -> None:
         self._running = False
         if IS_WINDOWS and self._thread_id:
             try:
-                ctypes.windll.user32.PostThreadMessageW(
-                    c_uint32(self._thread_id), WM_QUIT, 0, 0
-                )
+                u32 = ctypes.windll.user32
+                u32.PostThreadMessageW.argtypes = [c_uint32, c_uint, c_size_t, c_size_t]
+                u32.PostThreadMessageW.restype = c_int
+                u32.PostThreadMessageW(c_uint32(self._thread_id), WM_QUIT, 0, 0)
             except Exception:
                 pass
         if self._thread is not None:
             self._thread.join(timeout=2.0)
+
+    @staticmethod
+    def _setup_win32_signatures(u32: Any, k32: Any) -> None:
+        k32.GetCurrentThreadId.argtypes = []
+        k32.GetCurrentThreadId.restype = c_uint32
+        k32.GetModuleHandleW.argtypes = [c_wchar_p]
+        k32.GetModuleHandleW.restype = c_void_p
+        k32.GetLastError.argtypes = []
+        k32.GetLastError.restype = c_uint32
+
+        u32.GetAsyncKeyState.argtypes = [c_int]
+        u32.GetAsyncKeyState.restype = c_int16
+        u32.GetKeyState.argtypes = [c_int]
+        u32.GetKeyState.restype = c_int16
+        u32.GetCursorPos.argtypes = [POINTER(POINT)]
+        u32.GetCursorPos.restype = c_int
+
+        u32.DefWindowProcW.argtypes = [c_void_p, c_uint, c_size_t, c_size_t]
+        u32.DefWindowProcW.restype = c_size_t
+        u32.GetRawInputData.argtypes = [c_void_p, c_uint, c_void_p, POINTER(c_uint), c_uint]
+        u32.GetRawInputData.restype = c_uint
+        u32.RegisterClassExW.argtypes = [POINTER(WNDCLASSEXW)]
+        u32.RegisterClassExW.restype = c_uint16
+        u32.UnregisterClassW.argtypes = [c_wchar_p, c_void_p]
+        u32.UnregisterClassW.restype = c_int
+        u32.CreateWindowExW.argtypes = [
+            c_uint32,
+            c_wchar_p,
+            c_wchar_p,
+            c_uint32,
+            c_int,
+            c_int,
+            c_int,
+            c_int,
+            c_void_p,
+            c_void_p,
+            c_void_p,
+            c_void_p,
+        ]
+        u32.CreateWindowExW.restype = c_void_p
+        u32.RegisterRawInputDevices.argtypes = [POINTER(RAWINPUTDEVICE), c_uint, c_uint]
+        u32.RegisterRawInputDevices.restype = c_int
+        u32.GetMessageW.argtypes = [POINTER(MSG), c_void_p, c_uint, c_uint]
+        u32.GetMessageW.restype = c_int
+        u32.TranslateMessage.argtypes = [POINTER(MSG)]
+        u32.TranslateMessage.restype = c_int
+        u32.DispatchMessageW.argtypes = [POINTER(MSG)]
+        u32.DispatchMessageW.restype = c_size_t
+        u32.DestroyWindow.argtypes = [c_void_p]
+        u32.DestroyWindow.restype = c_int
+        u32.PostThreadMessageW.argtypes = [c_uint32, c_uint, c_size_t, c_size_t]
+        u32.PostThreadMessageW.restype = c_int
 
     def _current_mod_mask_and_caps(self) -> tuple[int, int]:
         u32 = ctypes.windll.user32
@@ -233,7 +288,8 @@ class WinRawInputCaptureEngine:
 
         # 실시간 북마크 단축키: Ctrl + Alt + Shift + B
         if not is_up and vk == ord("B") and (mod_mask & 7) == 7:
-            self.gap_tracker.add_live_bookmark(now_ns)
+            if hasattr(self.gap_tracker, "add_live_bookmark"):
+                self.gap_tracker.add_live_bookmark(now_ns)
             w = self._get_writer()
             if w is not None:
                 w.push_keyboard(
@@ -448,67 +504,91 @@ class WinRawInputCaptureEngine:
                 ]
             )
 
-    def _win_loop(self) -> None:
+    def _win_loop(self, ready_evt: threading.Event | None = None) -> None:
         u32 = ctypes.windll.user32
         k32 = ctypes.windll.kernel32
+        self._setup_win32_signatures(u32, k32)
         self._thread_id = int(k32.GetCurrentThreadId())
 
         WNDPROC = ctypes.WINFUNCTYPE(c_size_t, c_void_p, c_uint, c_size_t, c_size_t)
-        u32.DefWindowProcW.argtypes = [c_void_p, c_uint, c_size_t, c_size_t]
-        u32.DefWindowProcW.restype = c_size_t
-
         hdr_size = sizeof(RAWINPUTHEADER)
 
         def _wnd_proc(hwnd: int, msg: int, wparam: int, lparam: int) -> int:
             if msg == WM_INPUT:
-                dw_size = c_uint(0)
-                u32.GetRawInputData(
-                    c_void_p(lparam), RID_INPUT, None, byref(dw_size), hdr_size
-                )
-                if dw_size.value >= hdr_size:
-                    buf = ctypes.create_string_buffer(dw_size.value)
-                    if (
-                        u32.GetRawInputData(
-                            c_void_p(lparam), RID_INPUT, buf, byref(dw_size), hdr_size
-                        )
-                        == dw_size.value
-                    ):
-                        hdr = RAWINPUTHEADER.from_buffer_copy(buf)
-                        hdev = int(hdr.hDevice or 0)
-                        if hdr.dwType == RIM_TYPEKEYBOARD and dw_size.value >= hdr_size + sizeof(RAWKEYBOARD):
-                            kb = RAWKEYBOARD.from_buffer_copy(buf, hdr_size)
-                            self._handle_raw_keyboard(hdev, kb)
-                        elif hdr.dwType == RIM_TYPEMOUSE and dw_size.value >= hdr_size + sizeof(RAWMOUSE):
-                            ms = RAWMOUSE.from_buffer_copy(buf, hdr_size)
-                            self._handle_raw_mouse(ms)
+                try:
+                    dw_size = c_uint(0)
+                    u32.GetRawInputData(
+                        c_void_p(lparam), RID_INPUT, None, byref(dw_size), hdr_size
+                    )
+                    if dw_size.value >= hdr_size:
+                        buf = ctypes.create_string_buffer(dw_size.value)
+                        if (
+                            u32.GetRawInputData(
+                                c_void_p(lparam), RID_INPUT, buf, byref(dw_size), hdr_size
+                            )
+                            == dw_size.value
+                        ):
+                            hdr = RAWINPUTHEADER.from_buffer_copy(buf)
+                            hdev = int(hdr.hDevice or 0)
+                            if hdr.dwType == RIM_TYPEKEYBOARD and dw_size.value >= hdr_size + sizeof(RAWKEYBOARD):
+                                kb = RAWKEYBOARD.from_buffer_copy(buf, hdr_size)
+                                self._handle_raw_keyboard(hdev, kb)
+                            elif hdr.dwType == RIM_TYPEMOUSE and dw_size.value >= hdr_size + sizeof(RAWMOUSE):
+                                ms = RAWMOUSE.from_buffer_copy(buf, hdr_size)
+                                self._handle_raw_mouse(ms)
+                except Exception:
+                    pass
                 return 0
-            return int(u32.DefWindowProcW(hwnd, msg, wparam, lparam))
+            try:
+                return int(u32.DefWindowProcW(c_void_p(hwnd), msg, wparam, lparam))
+            except Exception:
+                return 0
 
         self._wnd_proc_ref = WNDPROC(_wnd_proc)
         hinst = k32.GetModuleHandleW(None)
-        cls_name = f"StudyAILoggerRawSink_{os.getpid()}"
+        cls_name = f"StudyAILoggerRawSink_{os.getpid()}_{self._thread_id}"
 
         wc = WNDCLASSEXW()
         wc.cbSize = sizeof(WNDCLASSEXW)
         wc.lpfnWndProc = ctypes.cast(self._wnd_proc_ref, c_void_p)
-        wc.hInstance = hinst
+        wc.hInstance = c_void_p(hinst) if hinst else None
         wc.lpszClassName = cls_name
         u32.RegisterClassExW(byref(wc))
 
         # HWND_MESSAGE = (HWND)-3
         hwnd_msg = c_void_p(-3 & ((1 << (sizeof(c_void_p) * 8)) - 1))
         hwnd = u32.CreateWindowExW(
-            0, cls_name, "StudyAIRawSink", 0, 0, 0, 0, 0, hwnd_msg, None, hinst, None
+            0,
+            cls_name,
+            "StudyAIRawSink",
+            0,
+            0,
+            0,
+            0,
+            0,
+            hwnd_msg,
+            None,
+            c_void_p(hinst) if hinst else None,
+            None,
         )
         self._hwnd = int(hwnd or 0)
         if not self._hwnd:
+            self.mode_name = f"Win32_RawInput_CreateWinFailed(err={k32.GetLastError()})"
+            if ready_evt is not None:
+                ready_evt.set()
             return
 
         rids = (RAWINPUTDEVICE * 2)()
         # Keyboard (UsagePage=1, Usage=6) + Mouse (UsagePage=1, Usage=2)
-        rids[0] = RAWINPUTDEVICE(0x01, 0x06, RIDEV_INPUTSINK, hwnd)
-        rids[1] = RAWINPUTDEVICE(0x01, 0x02, RIDEV_INPUTSINK, hwnd)
-        u32.RegisterRawInputDevices(rids, 2, sizeof(RAWINPUTDEVICE))
+        rids[0] = RAWINPUTDEVICE(0x01, 0x06, RIDEV_INPUTSINK, c_void_p(self._hwnd))
+        rids[1] = RAWINPUTDEVICE(0x01, 0x02, RIDEV_INPUTSINK, c_void_p(self._hwnd))
+        if not u32.RegisterRawInputDevices(rids, 2, sizeof(RAWINPUTDEVICE)):
+            self.mode_name = f"Win32_RawInput_RegisterFailed(err={k32.GetLastError()})"
+        else:
+            self.mode_name = "Win32_RawInput_Sink"
+
+        if ready_evt is not None:
+            ready_evt.set()
 
         msg = MSG()
         while self._running:
@@ -518,4 +598,9 @@ class WinRawInputCaptureEngine:
             u32.TranslateMessage(byref(msg))
             u32.DispatchMessageW(byref(msg))
 
-        u32.DestroyWindow(hwnd)
+        try:
+            u32.DestroyWindow(c_void_p(self._hwnd))
+            u32.UnregisterClassW(cls_name, c_void_p(hinst) if hinst else None)
+        except Exception:
+            pass
+        self._hwnd = 0
