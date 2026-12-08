@@ -36,6 +36,7 @@ import socket
 import sys
 import time
 from typing import Any
+from urllib.parse import urlparse
 
 from schema_v2 import truncate_title_for_privacy
 
@@ -107,24 +108,28 @@ TERMINAL_EXES = {
 }
 
 TITLE_DOMAIN_HINTS: list[tuple[tuple[str, ...], str, str]] = [
-    # 1) 검색 결과 페이지 최우선 매칭 ("유튜브 - Google 검색" 등이 영상/쇼핑 도메인으로 오인식되는 것 방지)
-    (("google 검색", "google search", " - google"), "google.com", "/search"),
-    (("naver 통합검색", "네이버 통합검색", " : 네이버 검색"), "search.naver.com", "/search"),
-    ((" - bing",), "bing.com", "/search"),
-    ((" at duckduckgo", "duckduckgo"), "duckduckgo.com", "/search"),
-    # 2) Google / Naver 세부 서비스 (포털 일반 매칭보다 반드시 선행)
+    # 1) Google / Naver 세부 서비스 최우선 매칭 (포털 검색·일반 매칭보다 반드시 선행)
+    (("google gemini", " - gemini", "제미나이"), "gemini.google.com", ""),
     (("google scholar", "구글 학술검색"), "scholar.google.com", "/scholar"),
     (("google ai studio", "aistudio"), "aistudio.google.com", ""),
     (("google colab", "colaboratory"), "colab.research.google.com", ""),
     (("google docs", "google 문서"), "docs.google.com", "/document"),
     (("google slides", "google 프레젠테이션"), "docs.google.com", "/presentation"),
     (("google sheets", "google 스프레드시트"), "docs.google.com", "/spreadsheets"),
-    (("naver 웹툰", "네이버 웹툰"), "comic.naver.com", "/webtoon"),
+    (("google drive", "google 드라이브"), "drive.google.com", ""),
+    (("google calendar", "google 캘린더"), "calendar.google.com", ""),
+    (("gmail",), "mail.google.com", ""),
+    (("naver 웹툰", "네이버 웹툰", "네이버웹툰"), "comic.naver.com", "/webtoon"),
     (("네이버 시리즈", "naver series"), "series.naver.com", ""),
     (("네이버 쇼핑", "네이버플러스 스토어", "스마트스토어"), "shopping.naver.com", ""),
     (("네이버 뉴스", "naver news"), "news.naver.com", ""),
     (("네이버 블로그", "naver blog"), "blog.naver.com", ""),
     (("치지직", "chzzk"), "chzzk.naver.com", ""),
+    # 2) 검색 결과 페이지 매칭 (" - google" 같은 과광범위 토큰 금지 -> 명시적 검색 꼬리표만 허용)
+    (("google 검색", "google search", " - google 검색", " - google search"), "google.com", "/search"),
+    (("naver 통합검색", "네이버 통합검색", " : 네이버 검색"), "search.naver.com", "/search"),
+    ((" - bing",), "bing.com", "/search"),
+    ((" at duckduckgo", "duckduckgo"), "duckduckgo.com", "/search"),
     # 3) 영상 · 음악 · 숏폼 · OTT (YouTube Music BGM을 일반 YouTube보다 먼저 분리)
     (("youtube music", "유튜브 뮤직"), "music.youtube.com", ""),
     (("youtube shorts", "#shorts"), "youtube.com", "/shorts"),
@@ -136,7 +141,7 @@ TITLE_DOMAIN_HINTS: list[tuple[tuple[str, ...], str, str]] = [
     (("디즈니+", "disney+"), "disneyplus.com", "/watch"),
     (("트위치", "twitch"), "twitch.tv", ""),
     (("아프리카tv", "soop"), "sooplive.co.kr", ""),
-    # 4) 웹 AI 서비스 (C4 / C9)
+    # 4) 웹 AI 서비스 (C4 / R2)
     (("chatgpt",), "chatgpt.com", ""),
     (("claude",), "claude.ai", ""),
     (("gemini", "제미나이"), "gemini.google.com", ""),
@@ -145,7 +150,7 @@ TITLE_DOMAIN_HINTS: list[tuple[tuple[str, ...], str, str]] = [
     (("microsoft copilot", "copilot"), "copilot.microsoft.com", ""),
     (("뤼튼", "wrtn"), "wrtn.ai", ""),
     (("poe - ", " - poe"), "poe.com", ""),
-    # 5) 학술 논문 · 공식 기술문서 · 개발 블로그 (C5 리서치 / C6 정독)
+    # 5) 학술 논문 · 공식 기술문서 · 개발 블로그 (C6 자료 탐색·문서 정독)
     (("arxiv",), "arxiv.org", "/abs"),
     (("pubmed",), "pubmed.ncbi.nlm.nih.gov", ""),
     (("semantic scholar",), "semanticscholar.org", ""),
@@ -338,6 +343,49 @@ class GUID(Structure):
     ]
 
 
+def extract_domain_and_path1(raw_url: str) -> tuple[str, str]:
+    """
+    브라우저 주소창 원문 URL에서 개인정보(검색어·영상ID·문서ID·파라미터)를 RAM에서 즉시 폐기하고
+    오직 `(url_domain, url_path_depth1)` 2조각만 추출합니다.
+    예: 'https://www.youtube.com/shorts/abc123?si=xyz' -> ('youtube.com', '/shorts')
+    """
+    u = (raw_url or "").strip()
+    if not u or " " in u:
+        return ("", "")
+    u_low = u.lower()
+    if u_low.startswith(("chrome://", "edge://", "about:", "file://", "javascript:", "data:", "view-source:")):
+        return ("", "")
+    if "://" not in u:
+        if "." not in u.split("/", 1)[0]:
+            return ("", "")
+        u = "https://" + u
+    try:
+        parsed = urlparse(u)
+    except Exception:
+        return ("", "")
+    host = (parsed.hostname or "").strip().lower()
+    if not host or ("." not in host and host != "localhost"):
+        return ("", "")
+    if host.startswith("www."):
+        host = host[4:]
+    segs = [s for s in (parsed.path or "").split("/") if s]
+    path1 = f"/{segs[0].lower()[:32]}" if segs else ""
+    return (host, path1)
+
+
+class VARIANT_I4(Structure):
+    """COM IUIAutomation CreatePropertyCondition용 최소 24바이트 VARIANT (VT_I4=3)."""
+    _fields_ = [
+        ("vt", c_uint16),
+        ("wReserved1", c_uint16),
+        ("wReserved2", c_uint16),
+        ("wReserved3", c_uint16),
+        ("lVal", c_int32),
+        ("pad", c_uint32),
+        ("pad2", c_uint64),
+    ]
+
+
 def _ft_to_u64(ft: FILETIME) -> int:
     return (int(ft.dwHighDateTime) << 32) | int(ft.dwLowDateTime)
 
@@ -373,6 +421,12 @@ class WinNativeContextAndTelemetry:
         self._cached_env_hash = self._compute_env_hash()
         self._cursor_map: dict[int, str] = {}
         self._self_elevated = False
+        # UIA 주소창 URL / 선택 글자 수 저부하 캐시 (스레드 안전 · 0.45초 쓰로틀링)
+        self._last_uia_url_mono = 0.0
+        self._last_uia_url_key: tuple[int, str] = (0, "")
+        self._cached_uia_url: tuple[str, str] = ("", "")
+        self._last_uia_sel_mono = 0.0
+        self._cached_uia_sel: int | None = None
 
         if IS_WINDOWS:
             self.user32 = ctypes.windll.user32
@@ -381,6 +435,7 @@ class WinNativeContextAndTelemetry:
             self.imm32 = ctypes.windll.imm32
             self.advapi32 = ctypes.windll.advapi32
             self.ole32 = ctypes.windll.ole32
+            self.oleaut32 = ctypes.windll.oleaut32
             self._setup_win32_signatures()
             self._init_cursors()
             self._self_elevated = self._check_pid_elevated(os.getpid()) == 1
@@ -696,11 +751,259 @@ class WinNativeContextAndTelemetry:
         self.user32.GetWindowTextW(c_void_p(hwnd), buf, len(buf))
         return buf.value
 
-    def _infer_browser_url_and_incog(self, app_id: str, raw_title: str) -> tuple[str, str, int]:
+    def _read_browser_url_via_uia(self, hwnd: int, raw_title: str) -> tuple[str, str]:
+        """
+        Windows UI Automation으로 활성 브라우저(Chrome/Edge/Whale/Brave/Firefox 등) 주소창의
+        URL을 RAM에서만 잠시 읽어 `extract_domain_and_path1()`으로 즉시 잘라 반환합니다.
+        (전체 URL·검색어·영상ID는 절대 보관·저장하지 않음, 권한 팝업 0개)
+        """
+        if not IS_WINDOWS or not hwnd:
+            return ("", "")
+        now_m = time.perf_counter()
+        cache_key = (int(hwnd), raw_title)
+        if cache_key == self._last_uia_url_key and (now_m - self._last_uia_url_mono) < 0.45:
+            return self._cached_uia_url
+
+        dom, path1 = ("", "")
+        # 1순위: uiautomation 패키지가 설치된 환경이면 안전하게 주소창 EditControl 조회
+        try:
+            import uiautomation as auto  # type: ignore
+
+            win_ctrl = auto.ControlFromHandle(int(hwnd))
+            if win_ctrl is not None:
+                for kw in ("주소창", "주소 및 검색창", "Address and search bar", "Search or enter address", "URL"):
+                    edit = win_ctrl.EditControl(searchDepth=8, SubName=kw)
+                    if edit.Exists(0, 0):
+                        val = edit.GetValuePattern().Value
+                        d_try, p_try = extract_domain_and_path1(str(val or ""))
+                        if d_try:
+                            dom, path1 = d_try, p_try
+                            break
+        except Exception:
+            pass
+
+        # 2순위: 외부 패키지 없는 순수 ctypes COM IUIAutomation (Edit ControlType=50004 전수 스캔)
+        if not dom:
+            need_uninit = False
+            try:
+                hr_init = int(self.ole32.CoInitializeEx(None, 0))
+                if hr_init in (0, 1):
+                    need_uninit = True
+                CLSID_CUIAutomation = GUID(
+                    0xFF48DBA4, 0x60EF, 0x4201, (c_ubyte * 8)(0xAA, 0x87, 0x54, 0x10, 0x3E, 0xEF, 0x59, 0x4E)
+                )
+                IID_IUIAutomation = GUID(
+                    0x30CBE57D, 0xD9D0, 0x452A, (c_ubyte * 8)(0xAB, 0x13, 0x7A, 0xC5, 0xAC, 0x48, 0x25, 0xEE)
+                )
+                p_uia = c_void_p()
+                hr = self.ole32.CoCreateInstance(
+                    byref(CLSID_CUIAutomation), None, 23, byref(IID_IUIAutomation), byref(p_uia)
+                )
+                if hr == 0 and p_uia:
+                    vt_uia = ctypes.cast(p_uia, POINTER(POINTER(c_void_p))).contents
+                    Release = ctypes.WINFUNCTYPE(c_ulong, c_void_p)
+                    ElementFromHandle = ctypes.WINFUNCTYPE(c_long, c_void_p, c_void_p, POINTER(c_void_p))(vt_uia[6])
+                    CreatePropertyCondition = ctypes.WINFUNCTYPE(
+                        c_long, c_void_p, c_int, VARIANT_I4, POINTER(c_void_p)
+                    )(vt_uia[23])
+
+                    p_win = c_void_p()
+                    p_cond = c_void_p()
+                    p_arr = c_void_p()
+                    try:
+                        if ElementFromHandle(p_uia, c_void_p(hwnd), byref(p_win)) == 0 and p_win:
+                            var_edit = VARIANT_I4(vt=3, lVal=50004)  # UIA_EditControlTypeId = 50004
+                            # UIA_ControlTypePropertyId = 30003
+                            if CreatePropertyCondition(p_uia, 30003, var_edit, byref(p_cond)) == 0 and p_cond:
+                                vt_el = ctypes.cast(p_win, POINTER(POINTER(c_void_p))).contents
+                                FindAll = ctypes.WINFUNCTYPE(
+                                    c_long, c_void_p, c_int, c_void_p, POINTER(c_void_p)
+                                )(vt_el[6])
+                                # TreeScope_Descendants = 4
+                                if FindAll(p_win, 4, p_cond, byref(p_arr)) == 0 and p_arr:
+                                    vt_arr = ctypes.cast(p_arr, POINTER(POINTER(c_void_p))).contents
+                                    GetLen = ctypes.WINFUNCTYPE(c_long, c_void_p, POINTER(c_int))(vt_arr[3])
+                                    GetElem = ctypes.WINFUNCTYPE(c_long, c_void_p, c_int, POINTER(c_void_p))(vt_arr[4])
+                                    cnt = c_int(0)
+                                    GetLen(p_arr, byref(cnt))
+                                    for idx in range(min(cnt.value, 12)):
+                                        p_item = c_void_p()
+                                        if GetElem(p_arr, idx, byref(p_item)) != 0 or not p_item:
+                                            continue
+                                        p_vp = c_void_p()
+                                        try:
+                                            vt_it = ctypes.cast(p_item, POINTER(POINTER(c_void_p))).contents
+                                            GetPat = ctypes.WINFUNCTYPE(
+                                                c_long, c_void_p, c_int, POINTER(c_void_p)
+                                            )(vt_it[16])
+                                            # UIA_ValuePatternId = 10002
+                                            if GetPat(p_item, 10002, byref(p_vp)) == 0 and p_vp:
+                                                vt_vp = ctypes.cast(p_vp, POINTER(POINTER(c_void_p))).contents
+                                                GetVal = ctypes.WINFUNCTYPE(c_long, c_void_p, POINTER(c_void_p))(vt_vp[4])
+                                                bstr_ptr = c_void_p()
+                                                if GetVal(p_vp, byref(bstr_ptr)) == 0 and bstr_ptr.value:
+                                                    try:
+                                                        raw_val = ctypes.wstring_at(bstr_ptr.value)
+                                                        d_try, p_try = extract_domain_and_path1(raw_val)
+                                                        if d_try:
+                                                            dom, path1 = d_try, p_try
+                                                            break
+                                                    finally:
+                                                        self.oleaut32.SysFreeString(bstr_ptr)
+                                        finally:
+                                            if p_vp:
+                                                Release(ctypes.cast(p_vp, POINTER(POINTER(c_void_p))).contents[2])(p_vp)
+                                            Release(ctypes.cast(p_item, POINTER(POINTER(c_void_p))).contents[2])(p_item)
+                    finally:
+                        if p_arr:
+                            Release(ctypes.cast(p_arr, POINTER(POINTER(c_void_p))).contents[2])(p_arr)
+                        if p_cond:
+                            Release(ctypes.cast(p_cond, POINTER(POINTER(c_void_p))).contents[2])(p_cond)
+                        if p_win:
+                            Release(ctypes.cast(p_win, POINTER(POINTER(c_void_p))).contents[2])(p_win)
+                        Release(vt_uia[2])(p_uia)
+            except Exception:
+                pass
+            finally:
+                if need_uninit:
+                    try:
+                        self.ole32.CoUninitialize()
+                    except Exception:
+                        pass
+
+        self._last_uia_url_mono = now_m
+        self._last_uia_url_key = cache_key
+        self._cached_uia_url = (dom, path1)
+        return (dom, path1)
+
+    def _get_selected_text_char_len(self, hwnd: int, ui_subrole: str) -> int | None:
+        """
+        현재 포커스된 컨트롤에서 드래그·블록 선택된 글자의 '길이(숫자)'만 추출합니다.
+        (원문 텍스트는 즉시 폐기, 보안 입력창은 원천 제외, 미지원·조회 실패 시 0 대신 None(CSV NaN) 반환)
+        """
+        if not IS_WINDOWS or not hwnd or ui_subrole == "AXSecureTextField" or self._banking_sec_active:
+            return None
+        now_m = time.perf_counter()
+        if (now_m - self._last_uia_sel_mono) < 0.45:
+            return self._cached_uia_sel
+
+        sel_len: int | None = None
+        # 1순위: Win32 Edit/RichEdit(메모장 등) 고속 EM_GETSEL(0x00B0) — 0.01ms 무부하
+        try:
+            pid_val = c_uint32(0)
+            tid = self.user32.GetWindowThreadProcessId(c_void_p(hwnd), byref(pid_val))
+            gti = GUITHREADINFO()
+            gti.cbSize = sizeof(GUITHREADINFO)
+            if tid and self.user32.GetGUIThreadInfo(tid, byref(gti)) and gti.hwndFocus:
+                start_pos = c_uint32(0)
+                end_pos = c_uint32(0)
+                res_out = c_size_t(0)
+                # EM_GETSEL = 0x00B0, SMTO_ABORTIFHUNG = 0x0002, timeout = 30ms
+                ok = self.user32.SendMessageTimeoutW(
+                    gti.hwndFocus,
+                    0x00B0,
+                    ctypes.addressof(start_pos),
+                    ctypes.addressof(end_pos),
+                    0x0002,
+                    30,
+                    byref(res_out),
+                )
+                if ok and (end_pos.value != start_pos.value or end_pos.value > 0):
+                    diff = abs(int(end_pos.value) - int(start_pos.value))
+                    if 0 <= diff <= 500000:
+                        sel_len = diff
+        except Exception:
+            pass
+
+        # 2순위: 순수 ctypes COM IUIAutomation GetFocusedElement -> TextPattern(10014) -> GetSelection
+        if sel_len is None:
+            need_uninit = False
+            try:
+                hr_init = int(self.ole32.CoInitializeEx(None, 0))
+                if hr_init in (0, 1):
+                    need_uninit = True
+                CLSID_CUIAutomation = GUID(
+                    0xFF48DBA4, 0x60EF, 0x4201, (c_ubyte * 8)(0xAA, 0x87, 0x54, 0x10, 0x3E, 0xEF, 0x59, 0x4E)
+                )
+                IID_IUIAutomation = GUID(
+                    0x30CBE57D, 0xD9D0, 0x452A, (c_ubyte * 8)(0xAB, 0x13, 0x7A, 0xC5, 0xAC, 0x48, 0x25, 0xEE)
+                )
+                p_uia = c_void_p()
+                if self.ole32.CoCreateInstance(
+                    byref(CLSID_CUIAutomation), None, 23, byref(IID_IUIAutomation), byref(p_uia)
+                ) == 0 and p_uia:
+                    vt_uia = ctypes.cast(p_uia, POINTER(POINTER(c_void_p))).contents
+                    Release = ctypes.WINFUNCTYPE(c_ulong, c_void_p)
+                    GetFocusedElement = ctypes.WINFUNCTYPE(c_long, c_void_p, POINTER(c_void_p))(vt_uia[8])
+                    p_foc = c_void_p()
+                    p_tp = c_void_p()
+                    p_rarr = c_void_p()
+                    try:
+                        if GetFocusedElement(p_uia, byref(p_foc)) == 0 and p_foc:
+                            vt_foc = ctypes.cast(p_foc, POINTER(POINTER(c_void_p))).contents
+                            GetPat = ctypes.WINFUNCTYPE(c_long, c_void_p, c_int, POINTER(c_void_p))(vt_foc[16])
+                            # UIA_TextPatternId = 10014
+                            if GetPat(p_foc, 10014, byref(p_tp)) == 0 and p_tp:
+                                vt_tp = ctypes.cast(p_tp, POINTER(POINTER(c_void_p))).contents
+                                GetSelection = ctypes.WINFUNCTYPE(c_long, c_void_p, POINTER(c_void_p))(vt_tp[5])
+                                if GetSelection(p_tp, byref(p_rarr)) == 0 and p_rarr:
+                                    vt_ra = ctypes.cast(p_rarr, POINTER(POINTER(c_void_p))).contents
+                                    GetLen = ctypes.WINFUNCTYPE(c_long, c_void_p, POINTER(c_int))(vt_ra[3])
+                                    GetElem = ctypes.WINFUNCTYPE(c_long, c_void_p, c_int, POINTER(c_void_p))(vt_ra[4])
+                                    cnt = c_int(0)
+                                    GetLen(p_rarr, byref(cnt))
+                                    total_chars = 0
+                                    for idx in range(min(cnt.value, 4)):
+                                        p_rng = c_void_p()
+                                        if GetElem(p_rarr, idx, byref(p_rng)) != 0 or not p_rng:
+                                            continue
+                                        try:
+                                            vt_rg = ctypes.cast(p_rng, POINTER(POINTER(c_void_p))).contents
+                                            GetText = ctypes.WINFUNCTYPE(
+                                                c_long, c_void_p, c_int, POINTER(c_void_p)
+                                            )(vt_rg[12])
+                                            bstr_ptr = c_void_p()
+                                            # maxLength=4096 상한 (원문은 len만 세고 즉시 SysFreeString 폐기)
+                                            if GetText(p_rng, 4096, byref(bstr_ptr)) == 0 and bstr_ptr.value:
+                                                try:
+                                                    total_chars += len(ctypes.wstring_at(bstr_ptr.value))
+                                                finally:
+                                                    self.oleaut32.SysFreeString(bstr_ptr)
+                                        finally:
+                                            Release(ctypes.cast(p_rng, POINTER(POINTER(c_void_p))).contents[2])(p_rng)
+                                    sel_len = total_chars
+                    finally:
+                        if p_rarr:
+                            Release(ctypes.cast(p_rarr, POINTER(POINTER(c_void_p))).contents[2])(p_rarr)
+                        if p_tp:
+                            Release(ctypes.cast(p_tp, POINTER(POINTER(c_void_p))).contents[2])(p_tp)
+                        if p_foc:
+                            Release(ctypes.cast(p_foc, POINTER(POINTER(c_void_p))).contents[2])(p_foc)
+                        Release(vt_uia[2])(p_uia)
+            except Exception:
+                pass
+            finally:
+                if need_uninit:
+                    try:
+                        self.ole32.CoUninitialize()
+                    except Exception:
+                        pass
+
+        self._last_uia_sel_mono = now_m
+        self._cached_uia_sel = sel_len
+        return sel_len
+
+    def _infer_browser_url_and_incog(self, app_id: str, raw_title: str, hwnd: int = 0) -> tuple[str, str, int]:
         t_low = raw_title.lower().strip()
         is_incog = 1 if any(sfx in t_low for sfx in INCOGNITO_TITLE_SUFFIXES) else 0
         if is_incog or app_id not in BROWSER_EXES:
             return ("", "", is_incog)
+        # 1순위: UI Automation 실제 주소창에서 RAM 즉시 절삭한 (도메인, 1단계경로) 추출 (/shorts, gemini 등 100% 정확)
+        if hwnd:
+            uia_dom, uia_path1 = self._read_browser_url_via_uia(hwnd, raw_title)
+            if uia_dom:
+                return (uia_dom, uia_path1, 0)
+        # 2순위 폴백: 창 제목 힌트 테이블
         for keywords, dom, path1 in TITLE_DOMAIN_HINTS:
             if any(kw in t_low for kw in keywords):
                 return (dom, path1, 0)
@@ -911,9 +1214,10 @@ class WinNativeContextAndTelemetry:
 
         uac_sec, _ = self._is_uac_or_locked_desktop()
         ui_subrole = "AXSecureTextField" if (uac_sec or self._banking_sec_active) else ""
-        url_dom, url_path1, is_incog = self._infer_browser_url_and_incog(app_id, raw_title)
+        url_dom, url_path1, is_incog = self._infer_browser_url_and_incog(app_id, raw_title, hwnd=hwnd)
         doc_ext, is_edited = self._extract_doc_ext_and_edited(raw_title)
         san_title = self._sanitize_window_title(raw_title, app_name, app_id, is_incog, ui_subrole)
+        sel_char_len = self._get_selected_text_char_len(hwnd, ui_subrole)
 
         return {
             "pid": pid,
@@ -936,7 +1240,7 @@ class WinNativeContextAndTelemetry:
             "focused_ui_role": "Window",
             "focused_ui_subrole": ui_subrole,
             "ui_scrollbar_pos_pct": -1.0,
-            "selected_text_char_len": 0,
+            "selected_text_char_len": "" if sel_char_len is None else sel_char_len,
             "caret_char_offset": -1,
             "url_domain": url_dom,
             "url_path_depth1": url_path1,

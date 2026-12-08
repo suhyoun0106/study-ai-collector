@@ -1,10 +1,27 @@
 # =====================================================================
 # 1. 개인정보·로우데이터·전처리 산출물 원천 차단 (절대 Git 업로드 금지!)
 # =====================================================================
-data/
+data/*
+!data/1_압축파일/
+!data/2_raw_데이터/
+!data/3_전처리_완료/
+!data/4_ai_라벨링_완료/
+data/1_압축파일/*
+!data/1_압축파일/_folder_guide.py
+data/2_raw_데이터/*
+!data/2_raw_데이터/_folder_guide.py
+data/3_전처리_완료/*
+!data/3_전처리_완료/_folder_guide.py
+data/4_ai_라벨링_완료/*
+!data/4_ai_라벨링_완료/_folder_guide.py
+data_legacy_backup/
+data_backup*/
 *.csv
 *.jsonl
+*.xlsx
 *session_meta*.json
+*ai_decisions*.json
+*ai_labeling_prompt_pack*.md
 
 # =====================================================================
 # 2. 개인 로컬 학습 가중치·보정 캐시 및 시크릿 환경변수 차단
@@ -14,6 +31,7 @@ models/*.joblib
 models/*.lgb
 models/*.onnx
 models/personal_*
+models/v1_*/
 models/*.pem
 .env
 .env.*

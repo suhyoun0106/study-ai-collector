@@ -19,6 +19,7 @@ import os
 import re
 import ssl
 from typing import Any
+import urllib.error
 import urllib.request
 
 from .class_schema import (
@@ -27,7 +28,7 @@ from .class_schema import (
     CONFIDENCE_CONFIRM_THRESHOLD,
     validate_label_decision,
 )
-from .rule_labeler import RuleDecision
+from .rule_labeler import RuleDecision, extract_row_indirect_state
 
 
 def _safe_json_dict(raw: str) -> dict[str, Any]:
@@ -100,7 +101,10 @@ def _compact_row_line(
     _add_nz("zSwp", "text_z_sweep_per_min", 0.2)
     _add_nz("mPath", "mouse_path_px_per_min", 30.0)
     _add_nz("jit", "stroke_jitter_ratio", 0.18)
+    _add_nz("winSw", "window_switches_per_min", 0.5)
     _add_nz("selLen", "max_selected_text_len", 0.5)
+    if row.get("is_window_hopping_segment") == "1":
+        phys.append("hop=1")
     if row.get("video_decoder_on") == "1":
         phys.append(
             f"video=1(audio={row.get('audio_output_on','0')},idle={row.get('continuous_media_no_input_sec', '0')}s,"
@@ -122,14 +126,27 @@ def _compact_row_line(
     ctx_bits: list[str] = []
     if row.get("prev_15m_work_active_ratio"):
         ctx_bits.append(f"prev15mW={row['prev_15m_work_active_ratio']}%")
-    if row.get("return_to_work_within_10m") != "":
-        ctx_bits.append(f"ret10m={row['return_to_work_within_10m']}")
+    if row.get("return_to_work_within_10m", "") != "":
+        ctx_bits.append(f"ret10m={row.get('return_to_work_within_10m', '')}")
     if row.get("converged_paste_within_5m") == "1":
         ctx_bits.append("paste5m=1")
+
+    st_ctx = extract_row_indirect_state(row)
+    state_parts: list[str] = []
+    if st_ctx["slot_20m_score"] > 0:
+        live_mk = "*" if st_ctx["slot_from_live_popup"] else ""
+        state_parts.append(f"s20m={st_ctx['slot_20m_score']}/5{live_mk}({st_ctx['slot_20m_lbl']})")
+    if st_ctx["pre_fatigue_lbl"] or st_ctx["post_fatigue_lbl"]:
+        state_parts.append(f"fat={st_ctx['pre_fatigue_lbl'] or '?'}->{st_ctx['post_fatigue_lbl'] or '?'}")
+    if state_parts:
+        ctx_bits.append(",".join(state_parts))
+
     if row.get("teacher_gap_label"):
-        ctx_bits.append(f"gapAns={row['teacher_gap_label']}")
+        ctx_bits.append(f"gapHint={row['teacher_gap_label']}")
     if row.get("teacher_window_intent"):
-        ctx_bits.append(f"winAns={row['teacher_window_intent']}")
+        ctx_bits.append(f"winHint={row['teacher_window_intent']}")
+    if dec.uncertain_reason == "U2_LABEL_CONFLICT":
+        ctx_bits.append("⚠사후응답충돌(대충클릭의심)")
 
     head = "★TARGET" if is_target else f"  ctx({dec.activity_class})"
     loc = f"{grp}({app})"
@@ -171,19 +188,29 @@ def build_compact_prompt_markdown(
 
     cls_guide = " / ".join(f"{c}:{CLASS_INFO_MAP[c][1]}" for c in ACTIVITY_CLASSES_22)
     lines: list[str] = [
-        "# 오프라인 AI 데이터 라벨링 배치 요청 (Step 3~4 경계 구간 판독)",
+        "# 오프라인 AI 데이터 라벨링 배치 요청 (Step 3~4 경계 구간 판독 — 20종 공식 체계)",
         "",
-        "아래 `★TARGET`으로 표시된 가변 행(Segment)들에 대해 가장 적합한 **22종 활동 유형 코드(`activity_class`)**와",
+        "아래 `★TARGET`으로 표시된 가변 행(Segment)들에 대해 가장 적합한 **20종 활동 유형 코드(`activity_class`)**와",
         f"**1위 확신도(`confidence`: `0.0~1.0`)**, **학습 가중치(`sample_weight`: 확신도 `≥ {CONFIDENCE_CONFIRM_THRESHOLD:.2f}`이면 `1.0`, `< {CONFIDENCE_CONFIRM_THRESHOLD:.2f}` 경계·과도기면 `0.2`, 물리단서 0+기억안남이면 `0.0`)**,",
         "**불확실 사유(`uncertain_reason`: `1.0`이면 `\"\"`, `0.2`면 `\"U3_BOUNDARY_TIE\"` 또는 `\"U4_NOVEL_PATTERN\"` / `\"U2_LABEL_CONFLICT\"`)**를 판정해 주세요.",
         "",
-        "## 허용 22종 코드 요약",
+        "## 핵심 분류 개편 규칙 (필독 — C5·C9·D7 사용 절대 금지)",
+        "- **`C6 (자료 탐색·문서 정독)`**: 웹 검색·기술블로그 탐색·복붙 수렴(구 C5)과 논문·PDF·문서 정독(C6)을 하나로 통합했습니다. 본업 목적 웹 탐색 및 문서 읽기는 모두 `C6`입니다.",
+        "- **`R2 (AI·작업 처리 대기, 대분류=작업 준비·처리 대기)`**: 구 C9이 `R2`로 변경되었습니다. 완전 무입력 대기뿐 아니라, **AI 응답 생성·빌드·연산 대기 중 실질 키보드 타이핑(`kpm < 5`) 없이 마우스를 살짝 움직이거나, 화면을 가볍게 스크롤하거나, 빈 곳을 클릭하거나, 이 창 저 창 짧게 왔다갔다(`winSw`/`hop=1`)하는 대기 거동도 모두 `R2`**로 판정합니다. (단, 이미 출력된 긴 답변·코드를 드래그·복사·정독하는 구간은 `C4` 또는 `X4`).",
+        "- **`D7` 완전 삭제**: 무의미 조작 코드는 폐지되었습니다. 맥락에 따라 작업 준비·환경 정리(`R1`), AI·작업 처리 대기(`R2`), 웹 서핑(`D3`), 또는 본업 저밀도 검토(`X4`/`C2`)로 판정하세요.",
+        "",
+        "## 판정 우선순위 (3축 삼각 교차검증 — 사후 귀찮음·회상 편향 방어)",
+        "1. **1순위(객관적 팩트)**: 실제 물리 입력·도메인·창 제목·미래 수렴(`ret10m`, `paste5m`, `alt10m`, 복귀 반응 `imm3s`/`mFirst`/`leftW`).",
+        "2. **2순위(간접 인지·피로 상태)**: 해당 시각 20분 집중도 슬롯(`s20m`, `*`는 실시간 팝업 응답) + 시작/종료 피로도 궤적(`fat`).",
+        "3. **3순위(보조 참고)**: 사후 직접 응답(`gapHint`, `winHint`)은 종료 후 귀찮아서 대충 눌렀거나 회상 미화가 섞일 수 있으므로 **절대 맹신 금지**. `⚠사후응답충돌` 표시나 1·2순위와 모순 시 물리·상태 팩트를 우선해 교정하세요.",
+        "",
+        "## 허용 20종 코드 요약",
         f"- {cls_guide}",
         "",
         "## 출력 형식 (반드시 순수 JSON 배열만 출력)",
         "```json",
         '[',
-        '  {"session_id": "세션ID", "segment_idx": 1, "activity_class": "C5", "confidence": 0.62, "sample_weight": 1.0, "uncertain_reason": ""}',
+        '  {"session_id": "세션ID", "segment_idx": 1, "activity_class": "C6", "confidence": 0.78, "sample_weight": 1.0, "uncertain_reason": ""}',
         ']',
         "```",
         "",
@@ -315,10 +342,7 @@ def call_gemini_api_for_prompt(
     model_name: str = "gemini-2.5-flash",
 ) -> dict[tuple[str, str], tuple[str, str, str]]:
     """선택 사항: GEMINI_API_KEY가 주어졌을 때 외부 패키지 없이 표준 라이브러리로 배치 JSON 판독을 호출합니다."""
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
-        f"?key={api_key}"
-    )
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
     payload = {
         "contents": [{"parts": [{"text": prompt_md}]}],
         "generationConfig": {
@@ -327,18 +351,44 @@ def call_gemini_api_for_prompt(
         },
     }
     body = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key.strip().strip('"').strip("'"),
+        },
+        method="POST",
+    )
 
     ctx = ssl.create_default_context()
+    ca_loaded = False
     try:
         import certifi  # type: ignore
 
         ctx = ssl.create_default_context(cafile=certifi.where())
+        ca_loaded = True
     except Exception:
         pass
+    if not ca_loaded:
+        for sys_ca in ("/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt"):
+            if os.path.isfile(sys_ca):
+                ctx = ssl.create_default_context(cafile=sys_ca)
+                break
 
-    with urllib.request.urlopen(req, context=ctx, timeout=90) as resp:
-        resp_obj = json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, context=ctx, timeout=90) as resp:
+            resp_obj = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        err_detail = ""
+        try:
+            err_detail = exc.read().decode("utf-8", errors="ignore")[:300]
+        except Exception:
+            pass
+        raise RuntimeError(
+            f"Gemini API 호출 실패 (HTTP {exc.code}): {err_detail or exc.reason}\n"
+            "  → GEMINI_API_KEY가 AIza... 형식의 유효한 Google AI Studio 키인지 확인하세요."
+        ) from None
 
     cand_text = (
         resp_obj.get("candidates", [{}])[0]

@@ -1,0 +1,10 @@
+# Focus Analysis API — 버전 1 앙상블(LightGBM 중심) 필수 패키지
+numpy>=1.26.0
+pandas>=2.1.0
+scikit-learn>=1.4.0
+lightgbm>=4.3.0
+matplotlib>=3.8.0
+
+# --- 선택 확장 패키지 (--models lgbm,xgb,cat 사용 시 주석 해제) ---
+# xgboost>=2.0.0
+# catboost>=1.2.5

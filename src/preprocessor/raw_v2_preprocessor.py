@@ -863,7 +863,11 @@ def parse_window_and_telemetry(
                         "is_fullscreen": _safe_int(row.get("is_fullscreen"), 0),
                         "is_elevated_window": _safe_int(row.get("is_elevated_window"), 0),
                         "is_doc_edited": _safe_int(row.get("is_doc_edited"), 0),
-                        "selected_text_char_len": max(0, _safe_int(row.get("selected_text_char_len"), 0)),
+                        "selected_text_char_len": (
+                            None
+                            if str(row.get("selected_text_char_len") or "").strip().lower() in ("", "nan", "none")
+                            else max(0, _safe_int(row.get("selected_text_char_len"), 0))
+                        ),
                         # 아래 필드는 오프라인 AI 라벨러(Teacher) 전용 문맥
                         "sanitized_title": (row.get("sanitized_title") or row.get("window_title") or "").strip(),
                         "url_domain": (row.get("url_domain") or "").strip().lower(),
@@ -1721,21 +1725,41 @@ def _extract_profile_with_inheritance(session_dir: str, meta: dict[str, Any], su
         return own_prof
 
     parent_dir = os.path.dirname(os.path.abspath(session_dir))
-    if os.path.isdir(parent_dir) and os.path.basename(parent_dir) != "raw":
-        try:
-            for sib in sorted(os.listdir(parent_dir)):
-                sib_meta_p = os.path.join(parent_dir, sib, "0_session_meta.json")
-                if not os.path.isfile(sib_meta_p):
-                    continue
-                with open(sib_meta_p, "r", encoding="utf-8") as sf:
-                    sm = json.load(sf)
-                if subject_nickname and sm.get("subject_nickname") not in ("", subject_nickname):
-                    continue
-                sib_prof = _from_meta(sm)
-                if sib_prof:
-                    return sib_prof
-        except Exception:
-            pass
+    search_roots = [parent_dir]
+    # _연결테스트 하위 폴더에 있거나 상위 참여자 폴더에 _연결테스트가 있는 경우 모두 탐색
+    if os.path.basename(parent_dir) == "_연결테스트":
+        search_roots.append(os.path.dirname(parent_dir))
+    conn_sub = os.path.join(parent_dir, "_연결테스트")
+    if os.path.isdir(conn_sub):
+        search_roots.append(conn_sub)
+
+    for s_root in search_roots:
+        prof_cache_p = os.path.join(s_root, "_participant_profile.json")
+        if os.path.isfile(prof_cache_p):
+            try:
+                with open(prof_cache_p, "r", encoding="utf-8") as pf:
+                    cached_p = json.load(pf)
+                if isinstance(cached_p, dict) and cached_p:
+                    return cached_p
+            except Exception:
+                pass
+
+    for s_root in search_roots:
+        if os.path.isdir(s_root) and os.path.basename(s_root) not in ("raw", "2_raw_데이터"):
+            try:
+                for sib in sorted(os.listdir(s_root)):
+                    sib_meta_p = os.path.join(s_root, sib, "0_session_meta.json")
+                    if not os.path.isfile(sib_meta_p):
+                        continue
+                    with open(sib_meta_p, "r", encoding="utf-8") as sf:
+                        sm = json.load(sf)
+                    if subject_nickname and sm.get("subject_nickname") not in ("", subject_nickname):
+                        continue
+                    sib_prof = _from_meta(sm)
+                    if sib_prof:
+                        return sib_prof
+            except Exception:
+                pass
     return {}
 
 
@@ -1968,7 +1992,7 @@ def process_single_session(session_dir: str) -> list[dict[str, str]]:
         session_dur_sec, segments, ks_times, key_strokes, mouse_data, tel_times, tel_rows
     )
 
-    # AI_APP 활성 상태에서 발생한 클릭 또는 Enter 전송 시각 목록 (전송 직후 Tot 등 타 앱 대기 C9 감지용, 문자열 열람 0%)
+    # AI_APP 활성 상태에서 발생한 클릭 또는 Enter 전송 시각 목록 (전송 직후 타 앱 전환·조작 대기 R2 감지용, 문자열 열람 0%)
     ai_app_send_times: list[float] = []
     if segments:
         cl_times_all = mouse_data["click_times"]
@@ -2193,7 +2217,8 @@ def process_single_session(session_dir: str) -> list[dict[str, str]]:
 
         # 5) 창 보조 물리 상태 및 시스템 동적 부하·미디어 집계
         wn_seg = _slice_by_time(win_times, win_rows, t0, t1)
-        max_sel_text_len = max((r["selected_text_char_len"] for r in wn_seg), default=0)
+        sel_vals = [r["selected_text_char_len"] for r in wn_seg if r["selected_text_char_len"] is not None]
+        max_sel_text_len: int | str = max(sel_vals) if sel_vals else ""
         is_doc_edited = max((r["is_doc_edited"] for r in wn_seg), default=0)
 
         tl_seg = _slice_by_time(tel_times, tel_rows, t0, t1)
@@ -2304,7 +2329,7 @@ def process_single_session(session_dir: str) -> list[dict[str, str]]:
 
         media_typing_alt_10m = compute_media_typing_alternation_10m(sec_grid, mid_t)
 
-        # AI_APP 클릭·Enter 전송 이후 경과 시간 (타 앱 전환/커서 대기 C9 판별용, 미발생 시 1800.0)
+        # AI_APP 클릭·Enter 전송 이후 경과 시간 (타 앱 전환·가벼운 조작 대기 R2 판별용, 미발생 시 1800.0)
         ai_idx = bisect_right(ai_app_send_times, t1) - 1
         if ai_idx >= 0:
             last_ai_send_t = ai_app_send_times[ai_idx]

@@ -217,7 +217,7 @@ CLEAR_CUT_DOMAINS: tuple[str, ...] = (
 CATEGORY_OPTIONS: dict[str, list[tuple[str, str]]] = {
     "VIDEO_STREAM": [
         ("🎧 강의·수업·세미나 수강", "C7"),
-        ("🔎 과제·개발 참고용 짧은 확인", "C5"),
+        ("🔎 과제·개발 참고용 자료 확인", "C6"),
         ("🎵 BGM·노동요·백색소음 재생", "BGM_AUDIO"),
         ("🍿 휴식·재미용 영상 시청", "D6"),
     ],
@@ -235,8 +235,7 @@ CATEGORY_OPTIONS: dict[str, list[tuple[str, str]]] = {
         ("🤖 AI와 채팅·설계 협업", "C4"),
     ],
     "GENERAL_WEB_SNS": [
-        ("🔎 공부·본업 자료 검색(리서치)", "C5"),
-        ("📖 전공·기술 글 깊게 정독", "C6"),
+        ("📖 공부·본업 자료 탐색 및 정독", "C6"),
         ("🌐 휴식용 웹서핑·커뮤·쇼핑", "D3"),
         ("📸 SNS 피드 구경", "D4"),
     ],

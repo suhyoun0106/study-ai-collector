@@ -11,7 +11,7 @@
 색상 구분 체계:
   - 🟢 초록 (#DCFCE7) : 1차 파이썬 규칙 즉시 확정 (weight = 1.0)
   - 🔵 파랑 (#DBEAFE) : 2차 AI 판독으로 승격 확정 (1차 후보 유지, weight 0.2 -> 1.0)
-  - 🟣 보라 (#EDE9FE) : 2차 AI가 1차 임시 후보를 다른 클래스로 '교정'한 행 (예: C5 -> D3)
+  - 🟣 보라 (#EDE9FE) : 2차 AI가 1차 임시 후보를 다른 클래스로 '교정'한 행 (예: C6 -> D3)
   - 🟡 노랑 (#FEF3C7) : 과도기·경계 구간 완충 유지 (weight = 0.2)
   - ⚪ 회색 (#E5E7EB) : 오프라인 게이트 또는 설문 '기억안남' 미반영 (weight = 0.0)
 """
@@ -86,6 +86,7 @@ def _build_sheet_xml(
     headers: list[str],
     data_rows: list[tuple[int, list[str]]],
     col_widths: list[float] | None = None,
+    cell_style_overrides: dict[tuple[int, int], int] | None = None,
 ) -> str:
     cols_xml_parts: list[str] = []
     for ci, h in enumerate(headers, start=1):
@@ -97,6 +98,7 @@ def _build_sheet_xml(
         cols_xml_parts.append(f'<col min="{ci}" max="{ci}" width="{w:.1f}" customWidth="1"/>')
     cols_xml = "<cols>" + "".join(cols_xml_parts) + "</cols>"
 
+    overrides = cell_style_overrides or {}
     rows_xml: list[str] = []
     # Header row (style 1)
     h_cells = []
@@ -106,16 +108,19 @@ def _build_sheet_xml(
     rows_xml.append(f'<row r="1" ht="24" customHeight="1">{"".join(h_cells)}</row>')
 
     # Data rows
-    for r_idx, (style_id, vals) in enumerate(data_rows, start=2):
+    for row_zero_idx, (style_id, vals) in enumerate(data_rows):
+        r_idx = row_zero_idx + 2
         c_parts = []
-        for ci, v in enumerate(vals, start=1):
+        for col_zero_idx, v in enumerate(vals):
+            ci = col_zero_idx + 1
             ref = f"{_col_letter(ci)}{r_idx}"
+            cell_sid = overrides.get((row_zero_idx, col_zero_idx), style_id)
             s_val = "" if v is None else str(v)
             if _is_numeric_cell(s_val):
-                c_parts.append(f'<c r="{ref}" s="{style_id}"><v>{s_val}</v></c>')
+                c_parts.append(f'<c r="{ref}" s="{cell_sid}"><v>{s_val}</v></c>')
             else:
                 c_parts.append(
-                    f'<c r="{ref}" s="{style_id}" t="inlineStr"><is><t>{xml_escape(s_val)}</t></is></c>'
+                    f'<c r="{ref}" s="{cell_sid}" t="inlineStr"><is><t>{xml_escape(s_val)}</t></is></c>'
                 )
         rows_xml.append(f'<row r="{r_idx}" ht="20" customHeight="1">{"".join(c_parts)}</row>')
 
@@ -136,9 +141,11 @@ def _build_sheet_xml(
 
 def _build_styles_xml() -> str:
     # OpenXML 규격: fill 0(none), fill 1(gray125)는 필수 예약 슬롯이며 커스텀 색상은 index 2부터 시작
+    # style 7: 2차 AI 교정 변경값 강조 셀 (진한 로즈핑크 배경 + 진한 와인색 굵은 글씨)
+    # style 8: 섹션 타이틀 행 (진한 슬레이트 블루 배경 + 흰색 굵은 글씨)
     return """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <fonts count="7">
+  <fonts count="9">
     <font><sz val="10"/><color rgb="FF111827"/><name val="Apple SD Gothic Neo"/></font>
     <font><b/><sz val="10.5"/><color rgb="FFFFFFFF"/><name val="Apple SD Gothic Neo"/></font>
     <font><sz val="10"/><color rgb="FF064E3B"/><name val="Apple SD Gothic Neo"/></font>
@@ -146,8 +153,10 @@ def _build_styles_xml() -> str:
     <font><b/><sz val="10"/><color rgb="FF4C1D95"/><name val="Apple SD Gothic Neo"/></font>
     <font><sz val="10"/><color rgb="FF78350F"/><name val="Apple SD Gothic Neo"/></font>
     <font><sz val="10"/><color rgb="FF4B5563"/><name val="Apple SD Gothic Neo"/></font>
+    <font><b/><sz val="10.5"/><color rgb="FF9D174D"/><name val="Apple SD Gothic Neo"/></font>
+    <font><b/><sz val="10.5"/><color rgb="FFFFFFFF"/><name val="Apple SD Gothic Neo"/></font>
   </fonts>
-  <fills count="8">
+  <fills count="10">
     <fill><patternFill patternType="none"/></fill>
     <fill><patternFill patternType="gray125"/></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FF1E293B"/><bgColor indexed="64"/></patternFill></fill>
@@ -156,6 +165,8 @@ def _build_styles_xml() -> str:
     <fill><patternFill patternType="solid"><fgColor rgb="FFEDE9FE"/><bgColor indexed="64"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFFEF3C7"/><bgColor indexed="64"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFE5E7EB"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFCE7F3"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF334155"/><bgColor indexed="64"/></patternFill></fill>
   </fills>
   <borders count="2">
     <border><left/><right/><top/><bottom/><diagonal/></border>
@@ -170,7 +181,7 @@ def _build_styles_xml() -> str:
   <cellStyleXfs count="1">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
   </cellStyleXfs>
-  <cellXfs count="7">
+  <cellXfs count="9">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
     <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
       <alignment vertical="center"/>
@@ -188,6 +199,12 @@ def _build_styles_xml() -> str:
       <alignment vertical="center"/>
     </xf>
     <xf numFmtId="0" fontId="6" fillId="7" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
+      <alignment vertical="center"/>
+    </xf>
+    <xf numFmtId="0" fontId="7" fillId="8" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
+      <alignment vertical="center"/>
+    </xf>
+    <xf numFmtId="0" fontId="8" fillId="9" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
       <alignment vertical="center"/>
     </xf>
   </cellXfs>
