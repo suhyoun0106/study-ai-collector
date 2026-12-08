@@ -249,6 +249,78 @@ MASKED_PRIVATE_APPS = {
     "line",
 }
 
+# 실제 활성창일 때만 Hands-Off(보안 입력 마스킹)를 거는 비밀번호·보안모듈 앱 식별자
+# (백그라운드에 상주 중인 금융 보안앱이 IsSecureEventInputEnabled()를 전역으로 잠가둔 경우 오탐 방지)
+SENSITIVE_FOREGROUND_APP_KEYWORDS = (
+    "1password",
+    "bitwarden",
+    "keepass",
+    "lastpass",
+    "dashlane",
+    "keychain access",
+    "키체인 접근",
+    "passwords",
+    "암호",
+    "astx",
+    "touchen",
+    "nossvc",
+    "nosstarter",
+    "veraport",
+    "iniline",
+    "crossex",
+    "ipinside",
+    "delfino",
+    "anypin",
+    "securityagent",
+)
+
+# 실제 활성 브라우저 탭이 금융·결제·공인인증·국세청 사이트일 때만 Hands-Off 적용
+SENSITIVE_BANKING_DOMAINS = (
+    "kbstar.com",
+    "shinhan.com",
+    "wooribank.com",
+    "kebhana.com",
+    "hanabank.com",
+    "ibk.co.kr",
+    "nonghyup.com",
+    "nhbank.com",
+    "kakaobank.com",
+    "tossbank.com",
+    "kbanknow.com",
+    "sc.co.kr",
+    "citibank.co.kr",
+    "hometax.go.kr",
+    "gov.kr",
+    "wetax.go.kr",
+    "kiwoom.com",
+    "miraeasset.com",
+    "samsungpop.com",
+    "nhqv.com",
+    "kbsec.com",
+    "koreainvestment.com",
+    "tossinvest.com",
+    "upbit.com",
+    "bithumb.com",
+    "inicis.com",
+    "kcp.co.kr",
+    "tosspayments.com",
+    "nicepay.co.kr",
+    "pay.naver.com",
+    "kakaopay.com",
+)
+
+SENSITIVE_BANKING_TITLE_KEYWORDS = (
+    "인터넷뱅킹",
+    "인터넷 뱅킹",
+    "공인인증",
+    "공동인증",
+    "금융인증",
+    "카드결제",
+    "계좌이체",
+    "비밀번호 입력",
+    "간편인증",
+)
+
 CHROMIUM_BROWSERS = {
     "Google Chrome",
     "Brave Browser",
@@ -355,6 +427,7 @@ class MacNativeContextAndTelemetry:
         self._last_ime_check = 0.0
         self._cached_ime = "English_ABC"
         self._cached_secure_input = 0
+        self._last_front_sensitive: bool | None = None
         self._last_cursor_seed = -1
         self._cached_cursor_shape = "Arrow"
         self._cached_zstack: list[dict[str, Any]] = []
@@ -655,7 +728,36 @@ class MacNativeContextAndTelemetry:
     # 빠른 입력 보조 헬퍼 (키보드/마우스 이벤트에서 호출)
     # =================================================================
 
+    def _is_sensitive_foreground(
+        self,
+        app_id: str,
+        app_name: str,
+        raw_title: str,
+        url_dom: str,
+        ui_subrole: str = "",
+    ) -> bool:
+        """현재 포그라운드 활성창이 실제 비밀번호 필드·보안앱·금융/결제 탭일 때만 True.
+        백그라운드에 상주하는 금융 보안앱이 Carbon IsSecureEventInputEnabled()를 전역으로
+        잠가두어 일반 공부/코딩 앱까지 마스킹되는 현상을 차단합니다.
+        """
+        if ui_subrole == "AXSecureTextField":
+            return True
+        ident = f"{app_id} {app_name}".lower()
+        if any(kw in ident for kw in SENSITIVE_FOREGROUND_APP_KEYWORDS):
+            return True
+        dom_low = (url_dom or "").lower()
+        if dom_low and any(bdom in dom_low for bdom in SENSITIVE_BANKING_DOMAINS):
+            return True
+        t_low = (raw_title or "").lower()
+        if t_low and any(kw in t_low for kw in SENSITIVE_BANKING_TITLE_KEYWORDS):
+            return True
+        return False
+
     def is_secure_input_active(self) -> int:
+        # 포그라운드 창 컨텍스트가 확인된 이후에는 실제 민감 포그라운드(비밀번호 필드/보안앱/금융탭)일 때만 1
+        if self._last_front_sensitive is not None:
+            self._cached_secure_input = 1 if self._last_front_sensitive else 0
+            return self._cached_secure_input
         try:
             self._cached_secure_input = 1 if self.carbon.IsSecureEventInputEnabled() else 0
         except Exception:
@@ -1052,13 +1154,24 @@ class MacNativeContextAndTelemetry:
                     is_incog,
                 )
 
-        # 7) 민감 앱·시크릿창·보안필드 자동 마스킹
+        # 7) 민감 앱·시크릿창·보안필드 자동 마스킹 (실제 포그라운드 기준)
+        is_front_sensitive = self._is_sensitive_foreground(
+            app_id,
+            front_name,
+            raw_title,
+            url_domain,
+            ax_info["ui_subrole"],
+        )
+        self._last_front_sensitive = is_front_sensitive
+        self._cached_secure_input = 1 if is_front_sensitive else 0
+        effective_subrole = "AXSecureTextField" if is_front_sensitive else ax_info["ui_subrole"]
+
         sanitized_title = self._sanitize_window_title(
             raw_title or front_name,
             front_name,
             app_id,
             is_incog,
-            ax_info["ui_subrole"],
+            effective_subrole,
         )
 
         is_os_launcher_open = 1 if (mission_control_open or spotlight_open) else 0

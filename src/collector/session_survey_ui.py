@@ -902,10 +902,7 @@ def _gui_post_dialog(summary_payload: dict[str, Any], parent: Any = None) -> dic
     else:
         root = tk.Tk()
     root.title("📝 공부시간 AI 수집기 — 행동 완료 설문 (확인 및 수정)")
-    root.resizable(False, False)
-
-    main = ttk.Frame(root, padding=18)
-    main.pack(fill="both", expand=True)
+    root.resizable(True, True)
 
     topic = summary_payload.get("topic_label", "세션")
     elapsed_min = float(summary_payload.get("elapsed_min", 0.0))
@@ -928,13 +925,17 @@ def _gui_post_dialog(summary_payload: dict[str, Any], parent: Any = None) -> dic
             end_mono_ns=int(summary_payload.get("end_mono_ns", 0)),
         )
 
+    # 3단 고정 레이아웃: 상단 헤더 고정 / 하단 완료 버튼 고정 / 중앙 본문 전체 스크롤
+    header_frame = ttk.Frame(root, padding=(18, 14, 18, 6))
+    header_frame.pack(side="top", fill="x")
+
     ttk.Label(
-        main,
+        header_frame,
         text=f"🎯 활동 완료! [{topic} | {elapsed_min:.1f}분 수집됨]",
         font=(font_fam, 15, "bold"),
     ).pack(anchor="w")
     ttk.Label(
-        main,
+        header_frame,
         text=(
             f"안전 저장된 로우데이터: 키보드 {rc.get('keyboard', 0):,}행 · "
             f"마우스 {rc.get('mouse', 0):,}행 · "
@@ -942,7 +943,56 @@ def _gui_post_dialog(summary_payload: dict[str, Any], parent: Any = None) -> dic
             f"시스템 {rc.get('telemetry', 0):,}행"
         ),
         foreground="#444444",
-    ).pack(anchor="w", pady=(2, 8))
+    ).pack(anchor="w", pady=(2, 2))
+
+    # 하단 고정 푸터 (항목이 아무리 많아져도 완료 버튼이 절대 화면 밖으로 잘리지 않음)
+    footer_frame = ttk.Frame(root, padding=(18, 6, 18, 14))
+    footer_frame.pack(side="bottom", fill="x")
+    ttk.Separator(footer_frame, orient="horizontal").pack(fill="x", pady=(0, 8))
+    status_lbl = ttk.Label(footer_frame, text="", foreground="#B45309")
+    status_lbl.pack(anchor="w", pady=(0, 6))
+    btn_row = ttk.Frame(footer_frame)
+    btn_row.pack(fill="x")
+
+    # 중앙 스크롤 가능 본문 영역
+    body_outer = ttk.Frame(root, padding=(18, 0, 12, 4))
+    body_outer.pack(side="top", fill="both", expand=True)
+
+    body_canvas = tk.Canvas(body_outer, highlightthickness=0, bd=0)
+    body_vsb = ttk.Scrollbar(body_outer, orient="vertical", command=body_canvas.yview)
+    body_canvas.configure(yscrollcommand=body_vsb.set)
+    body_vsb.pack(side="right", fill="y")
+    body_canvas.pack(side="left", fill="both", expand=True)
+
+    main = ttk.Frame(body_canvas, padding=(0, 2, 6, 6))
+    body_win_id = body_canvas.create_window((0, 0), window=main, anchor="nw")
+
+    def _on_body_inner_configure(_event: Any = None) -> None:
+        body_canvas.configure(scrollregion=body_canvas.bbox("all"))
+
+    def _on_body_canvas_configure(event: Any) -> None:
+        # 내부 프레임이 캔버스보다 좁으면 캔버스 폭에 맞추고, 더 넓으면 내용 폭을 유지해 우측 잘림 방지
+        req_w = main.winfo_reqwidth()
+        body_canvas.itemconfigure(body_win_id, width=max(event.width, req_w))
+
+    main.bind("<Configure>", _on_body_inner_configure)
+    body_canvas.bind("<Configure>", _on_body_canvas_configure)
+
+    def _on_mousewheel(event: Any) -> None:
+        # 스크롤이 필요할 때만 동작
+        y0, y1 = body_canvas.yview()
+        if y0 <= 0.0 and y1 >= 1.0:
+            return
+        if sys.platform == "darwin":
+            step = -1 * int(event.delta)
+        else:
+            step = -1 * int(event.delta / 120) if abs(event.delta) >= 120 else (-1 if event.delta > 0 else 1)
+        if step != 0:
+            body_canvas.yview_scroll(step, "units")
+
+    root.bind("<MouseWheel>", _on_mousewheel)
+    root.bind("<Button-4>", lambda _e: body_canvas.yview_scroll(-3, "units"))
+    root.bind("<Button-5>", lambda _e: body_canvas.yview_scroll(3, "units"))
 
     # 0) [조건부] 시작할 때 '휴식·딴짓'만 선택했던 세션용 초간편 생략 스위치
     dist_mode_var = tk.StringVar(
@@ -1002,28 +1052,9 @@ def _gui_post_dialog(summary_payload: dict[str, Any], parent: Any = None) -> dic
             command=lambda s=short_lbl: _apply_bulk_focus(s),
         ).pack(side="left", padx=(0, 6))
 
-    # 슬롯이 많을 때(예: 2~5시간 = 6~15개 구간)에도 화면을 넘지 않도록 스크롤 지원
-    if len(focus_slots) > 5:
-        slots_outer = tk.Frame(f_focus, bd=1, relief="solid", bg="#F8FAFC")
-        slots_outer.pack(fill="x", pady=(2, 0))
-        slots_canvas = tk.Canvas(slots_outer, bg="#F8FAFC", height=185, highlightthickness=0)
-        slots_vsb = ttk.Scrollbar(slots_outer, orient="vertical", command=slots_canvas.yview)
-        slots_canvas.configure(yscrollcommand=slots_vsb.set)
-        slots_vsb.pack(side="right", fill="y")
-        slots_canvas.pack(side="left", fill="both", expand=True)
-        slots_parent = ttk.Frame(slots_canvas, padding=6)
-        c_win = slots_canvas.create_window((0, 0), window=slots_parent, anchor="nw")
-        slots_parent.bind(
-            "<Configure>",
-            lambda _e: slots_canvas.configure(scrollregion=slots_canvas.bbox("all")),
-        )
-        slots_canvas.bind(
-            "<Configure>",
-            lambda e: slots_canvas.itemconfigure(c_win, width=e.width),
-        )
-    else:
-        slots_parent = ttk.Frame(f_focus)
-        slots_parent.pack(fill="x")
+    # 본문 전체가 단일 스크롤 영역으로 감싸져 있으므로 중첩 스크롤 없이 자연스럽게 배치
+    slots_parent = ttk.Frame(f_focus)
+    slots_parent.pack(fill="x")
 
     def _refresh_slot_badges() -> None:
         for idx_s, sl in enumerate(focus_slots):
@@ -1206,8 +1237,31 @@ def _gui_post_dialog(summary_payload: dict[str, Any], parent: Any = None) -> dic
     memo_var = tk.StringVar(value="")
     ttk.Entry(f_memo, textvariable=memo_var, width=82).pack(fill="x")
 
-    status_lbl = ttk.Label(main, text="", foreground="#B45309")
-    btn_row = ttk.Frame(main)
+    def _fit_window_to_screen() -> None:
+        root.update_idletasks()
+        scr_w = max(800, root.winfo_screenwidth())
+        scr_h = max(600, root.winfo_screenheight())
+        req_w = max(
+            main.winfo_reqwidth() + 48,
+            header_frame.winfo_reqwidth() + 12,
+            footer_frame.winfo_reqwidth() + 12,
+            780,
+        )
+        target_w = min(req_w, int(scr_w * 0.94))
+        req_h = (
+            header_frame.winfo_reqheight()
+            + main.winfo_reqheight()
+            + footer_frame.winfo_reqheight()
+            + 28
+        )
+        max_h = max(480, int(scr_h * 0.84))
+        target_h = min(req_h, max_h)
+        pos_x = max(0, (scr_w - target_w) // 2)
+        pos_y = max(0, (scr_h - target_h) // 2 - 20)
+        root.geometry(f"{target_w}x{target_h}+{pos_x}+{pos_y}")
+        root.minsize(min(680, target_w), min(420, target_h))
+        body_canvas.configure(scrollregion=body_canvas.bbox("all"))
+        body_canvas.yview_moveto(0.0)
 
     def _is_all_non_study_selected() -> bool:
         vals = [sv.get() for sv in slot_vars]
@@ -1244,16 +1298,11 @@ def _gui_post_dialog(summary_payload: dict[str, Any], parent: Any = None) -> dic
     def _sync_distraction_visibility() -> None:
         study_detail_container.pack_forget()
         always_container.pack_forget()
-        status_lbl.pack_forget()
-        btn_row.pack_forget()
 
         if dist_mode_var.get() != "pure_distraction":
             study_detail_container.pack(fill="x")
         always_container.pack(fill="x")
-        status_lbl.pack(anchor="w", pady=(6, 6))
-        btn_row.pack(fill="x", pady=(2, 0))
-        root.geometry("")
-        root.update_idletasks()
+        _fit_window_to_screen()
         _refresh_save_state()
 
     def on_resume_collecting() -> None:
