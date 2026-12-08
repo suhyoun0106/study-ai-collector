@@ -75,6 +75,71 @@ BANKING_SECURITY_PROCS = {
     "ipinside.exe",
 }
 
+# 실제 활성창일 때만 Hands-Off(보안 입력 마스킹)를 거는 비밀번호·보안모듈 앱 식별자
+SENSITIVE_FOREGROUND_APP_KEYWORDS = (
+    "1password",
+    "bitwarden",
+    "keepass",
+    "lastpass",
+    "dashlane",
+    "astx",
+    "touchen",
+    "nossvc",
+    "nosstarter",
+    "veraport",
+    "iniline",
+    "ipinside",
+    "delfino",
+    "anypin",
+)
+
+# 실제 활성 브라우저 탭이 금융·결제·공인인증·국세청 사이트일 때만 Hands-Off 적용
+SENSITIVE_BANKING_DOMAINS = (
+    "kbstar.com",
+    "shinhan.com",
+    "wooribank.com",
+    "kebhana.com",
+    "hanabank.com",
+    "ibk.co.kr",
+    "nonghyup.com",
+    "nhbank.com",
+    "kakaobank.com",
+    "tossbank.com",
+    "kbanknow.com",
+    "sc.co.kr",
+    "citibank.co.kr",
+    "hometax.go.kr",
+    "gov.kr",
+    "wetax.go.kr",
+    "kiwoom.com",
+    "miraeasset.com",
+    "samsungpop.com",
+    "nhqv.com",
+    "kbsec.com",
+    "koreainvestment.com",
+    "tossinvest.com",
+    "upbit.com",
+    "bithumb.com",
+    "inicis.com",
+    "kcp.co.kr",
+    "tosspayments.com",
+    "nicepay.co.kr",
+    "pay.naver.com",
+    "kakaopay.com",
+)
+
+SENSITIVE_BANKING_TITLE_KEYWORDS = (
+    "인터넷뱅킹",
+    "인터넷 뱅킹",
+    "공인인증",
+    "공동인증",
+    "금융인증",
+    "카드결제",
+    "계좌이체",
+    "비밀번호 입력",
+    "간편인증",
+)
+
 INCOGNITO_TITLE_SUFFIXES = (
     "- incognito",
     "- 시크릿 모드",
@@ -785,15 +850,33 @@ class WinNativeContextAndTelemetry:
             return (1, 1 if "winlogon" in desk_name else 0)
         return (0, 0)
 
+    def _is_sensitive_foreground(self, app_id: str, app_name: str, raw_title: str, url_dom: str) -> bool:
+        """
+        백그라운드에 상주하는 한국 금융 보안 서비스(veraport/astx/nossvc 등)만으로 전체 세션을 마스킹하지 않고,
+        실제 현재 활성창(전면 창)이 비밀번호 관리앱·보안모듈 창 또는 금융·결제·인증 사이트일 때만 True를 반환합니다.
+        """
+        chk_app = f"{app_id} {app_name}".lower()
+        if any(k in chk_app for k in SENSITIVE_FOREGROUND_APP_KEYWORDS):
+            return True
+        dom_low = (url_dom or "").strip().lower()
+        if dom_low and any(bdom in dom_low for bdom in SENSITIVE_BANKING_DOMAINS):
+            return True
+        t_low = (raw_title or "").strip().lower()
+        if t_low and any(kw in t_low for kw in SENSITIVE_BANKING_TITLE_KEYWORDS):
+            return True
+        return False
+
     def is_secure_input_active(self, front_ctx: dict[str, Any] | None = None) -> int:
         uac_sec, _locked = self._is_uac_or_locked_desktop()
-        if uac_sec or self._banking_sec_active:
+        if uac_sec:
             return 1
         if front_ctx:
             if front_ctx.get("focused_ui_subrole") == "AXSecureTextField":
                 return 1
             aid = str(front_ctx.get("app_id", "")).lower()
-            if any(p in aid for p in ("1password", "bitwarden", "keepass", "astx", "touchen")):
+            aname = str(front_ctx.get("app_name", "")).lower()
+            dom = str(front_ctx.get("url_domain", "")).lower()
+            if self._is_sensitive_foreground(aid, aname, "", dom):
                 return 1
         return 0
 
@@ -981,7 +1064,7 @@ class WinNativeContextAndTelemetry:
         현재 포커스된 컨트롤에서 드래그·블록 선택된 글자의 '길이(숫자)'만 추출합니다.
         (원문 텍스트는 즉시 폐기, 보안 입력창은 원천 제외, 미지원·조회 실패 시 0 대신 None(CSV NaN) 반환)
         """
-        if not IS_WINDOWS or not hwnd or ui_subrole == "AXSecureTextField" or self._banking_sec_active:
+        if not IS_WINDOWS or not hwnd or ui_subrole == "AXSecureTextField":
             return None
         now_m = time.perf_counter()
         if (now_m - self._last_uia_sel_mono) < 0.45:
@@ -1137,7 +1220,7 @@ class WinNativeContextAndTelemetry:
     ) -> str:
         if is_incog:
             return "[Masked:Incognito]"
-        if ui_subrole == "AXSecureTextField" or self._banking_sec_active:
+        if ui_subrole == "AXSecureTextField":
             return "[Masked:SecureInput]"
         check_str = f"{app_name} {app_id}".lower()
         for priv in MASKED_PRIVATE_APPS:
@@ -1233,7 +1316,8 @@ class WinNativeContextAndTelemetry:
                     names.add(nm)
                     if nm.endswith(".exe"):
                         gui_cnt += 1
-            self._banking_sec_active = 1 if (names & BANKING_SECURITY_PROCS) else 0
+            # 백그라운드 상주 보안 서비스는 참고 플래그로만 유지하고 전역 마스킹에는 사용하지 않음
+            self._banking_sec_active = 0
             self._cached_docker = 1 if any(x in names for x in ("docker.exe", "vmmem", "vmmemwsl")) else 0
             self._cached_gui_cnt = min(gui_cnt, 200)
             dio = psutil.disk_io_counters()
@@ -1321,8 +1405,9 @@ class WinNativeContextAndTelemetry:
         )
 
         uac_sec, _ = self._is_uac_or_locked_desktop()
-        ui_subrole = "AXSecureTextField" if (uac_sec or self._banking_sec_active) else ""
         url_dom, url_path1, is_incog = self._infer_browser_url_and_incog(app_id, raw_title, hwnd=hwnd)
+        is_front_sensitive = self._is_sensitive_foreground(app_id, app_name, raw_title, url_dom)
+        ui_subrole = "AXSecureTextField" if (uac_sec or is_front_sensitive) else ""
         doc_ext, is_edited = self._extract_doc_ext_and_edited(raw_title)
         san_title = self._sanitize_window_title(raw_title, app_name, app_id, is_incog, ui_subrole)
         sel_char_len = self._get_selected_text_char_len(hwnd, ui_subrole)
