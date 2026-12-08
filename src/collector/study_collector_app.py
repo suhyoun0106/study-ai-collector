@@ -1120,7 +1120,7 @@ class StudyCollectorDesktopApp:
             next_btn_text = "💾 프로필 저장하고 돌아가기"
         else:
             ttk.Button(footer_frame, text="종료", command=self._quit_app_completely).pack(side="right", padx=(6, 0))
-            next_btn_text = "🧪 10문항 완료 & 5분 연결 테스트 시작하기"
+            next_btn_text = "🧪 10문항 완료 & 연결 설정 테스트 시작하기"
 
         btn_next = ttk.Button(
             footer_frame,
@@ -1159,7 +1159,7 @@ class StudyCollectorDesktopApp:
         banner.pack(fill="x", pady=(0, 10))
         self._lbl_setup_title = tk.Label(
             banner,
-            text="🧪 5분 연결 설정 테스트 진행 중 (남은 시간 05:00)",
+            text="🧪 연결 설정 테스트 진행 중 (경과 시간 00:00 · 시간 제한 없음)",
             bg="#EFF6FF",
             fg="#1E40AF",
             font=(self.font_name, 13, "bold"),
@@ -1167,7 +1167,7 @@ class StudyCollectorDesktopApp:
         self._lbl_setup_title.pack(anchor="w")
         tk.Label(
             banner,
-            text="아래 3단계를 순서대로 수행하고 체크한 뒤 완료 버튼을 누르면 테스트 수집이 멈추고 클라우드 전송 여부를 확인합니다.",
+            text="시간 제한은 없습니다. 아래 3단계를 천천히 순서대로 수행하고 모두 체크한 뒤 완료 버튼을 눌러 주세요.",
             bg="#EFF6FF",
             fg="#1D4ED8",
             font=(self.font_name, 10),
@@ -1189,15 +1189,15 @@ class StudyCollectorDesktopApp:
         checklist_items = [
             (
                 "step1_youtube",
-                "1단계. 유튜브 영상을 소리 켜고 손 떼고 12초 시청 → 일시정지(3초)·다시재생 → 전체화면(F) 5초 후 복귀",
+                "1단계. 유튜브 쇼츠 3개 보기 → 일반 유튜브 소리 켜고 손 떼고 20초 시청 → 일시정지 3초 → 전체화면(F)에서 5초 다시 재생",
             ),
             (
                 "step2_news_ai_summary",
-                "2단계. 영상 끄지 말고 새 탭에서 구글 검색 → 뉴스 링크 클릭·아래로 3~5회 스크롤 → 문장 드래그 복사 → AI 요약 → 쇼츠 10초",
+                '2단계. 영상 끄지 말고 새 탭에서 "최근 뉴스" 구글 검색 → 뉴스 링크에 마우스 3초 올리기 → 기사 안에서 5회 스크롤 → 한 문장 드래그 복사 → AI 요약',
             ),
             (
                 "step3_memo_kor_eng",
-                '3단계. 메모장에 붙여넣고 "안녕하세요 테스트 중입니다" / "Hello world test" 타이핑 → Backspace 3번 → Cmd/Ctrl+Z → Cmd/Ctrl+S',
+                '3단계. 메모장에 붙여넣고 "안녕하세요 테스트 중입니다" / "Hello test" 타이핑 → Backspace 3번 → Ctrl/Cmd+Z → Ctrl/Cmd+S 저장',
             ),
         ]
         self._setup_check_vars = {}
@@ -1220,7 +1220,7 @@ class StudyCollectorDesktopApp:
 
         ttk.Label(
             f_chk,
-            text="💡 3가지를 모두 체크하면 5분이 끝나기 전에도 바로 테스트를 마칠 수 있습니다.",
+            text="💡 시간 제한은 없습니다. 3가지를 모두 수행하고 체크한 뒤 아래 완료 버튼을 눌러 주세요.",
             foreground="#555555",
             font=(self.font_name, 9),
         ).pack(anchor="w", pady=(6, 0))
@@ -1261,7 +1261,7 @@ class StudyCollectorDesktopApp:
         self._save_user_settings()
 
         self._setup_upload_status_text = (
-            "💾 5분 테스트 데이터가 내 PC에 안전하게 저장되었습니다. 아래 [☁️ 테스트 데이터 전송하기]를 눌러 전송해 주세요."
+            "💾 연결 테스트 데이터가 내 PC에 안전하게 저장되었습니다. 아래 [☁️ 테스트 데이터 전송하기]를 눌러 전송해 주세요."
         )
         self._setup_test_finishing = False
         self._build_waiting_approval_view()
@@ -1288,7 +1288,7 @@ class StudyCollectorDesktopApp:
             font=(self.font_name, 10),
         ).pack(anchor="w", pady=(4, 0))
 
-        f_up = ttk.LabelFrame(self.container, text="☁️ 5분 연결 테스트 수동 전송 및 확인", padding=10)
+        f_up = ttk.LabelFrame(self.container, text="☁️ 연결 테스트 수동 전송 및 확인", padding=10)
         f_up.pack(fill="x", pady=4)
         init_txt = self._setup_upload_status_text or (
             "✅ 테스트 데이터가 클라우드로 전송 완료되었습니다!"
@@ -1312,7 +1312,7 @@ class StudyCollectorDesktopApp:
         ).pack(side="left", padx=(0, 8))
         ttk.Button(
             up_row,
-            text="🔄 5분 연결 테스트 다시 하기",
+            text="🔄 연결 테스트 다시 하기",
             command=self._start_setup_connection_test,
         ).pack(side="left", padx=(0, 8))
         ttk.Button(
@@ -2059,16 +2059,12 @@ class StudyCollectorDesktopApp:
 
     def _refresh_setup_test_widgets(self) -> None:
         if self._setup_test_start_mono is not None and not self._setup_test_finishing:
-            elapsed = time.monotonic() - self._setup_test_start_mono
-            rem_sec = max(0.0, self._setup_test_duration_sec - elapsed)
+            elapsed = max(0.0, time.monotonic() - self._setup_test_start_mono)
             if hasattr(self, "_lbl_setup_title") and self._lbl_setup_title.winfo_exists():
-                rm_m, rm_s = divmod(int(rem_sec), 60)
+                el_m, el_s = divmod(int(elapsed), 60)
                 self._lbl_setup_title.configure(
-                    text=f"🧪 5분 연결 설정 테스트 진행 중 (남은 시간 {rm_m:02d}:{rm_s:02d})"
+                    text=f"🧪 연결 설정 테스트 진행 중 (경과 시간 {el_m:02d}:{el_s:02d} · 시간 제한 없음)"
                 )
-            if rem_sec <= 0.0:
-                self._finish_setup_connection_test(by_timer=True)
-                return
         if hasattr(self, "_lbl_setup_live") and self._lbl_setup_live.winfo_exists():
             cnts = self.manager.get_live_row_counts()
             self._lbl_setup_live.configure(

@@ -427,6 +427,12 @@ class WinNativeContextAndTelemetry:
         self._cached_uia_url: tuple[str, str] = ("", "")
         self._last_uia_sel_mono = 0.0
         self._cached_uia_sel: int | None = None
+        self._pdh = None
+        self._pdh_gpu_query = c_void_p()
+        self._pdh_gpu_counter = c_void_p()
+        self._pdh_gpu_ready = False
+        self._last_gpu_mono = 0.0
+        self._cached_gpu_pct = 0.0
 
         if IS_WINDOWS:
             self.user32 = ctypes.windll.user32
@@ -440,6 +446,7 @@ class WinNativeContextAndTelemetry:
             self._init_cursors()
             self._self_elevated = self._check_pid_elevated(os.getpid()) == 1
             self._prime_cpu_counters()
+            self._init_gpu_pdh_counter()
 
     def _setup_win32_signatures(self) -> None:
         if not IS_WINDOWS:
@@ -615,6 +622,99 @@ class WinNativeContextAndTelemetry:
             self._prev_sys_idle = _ft_to_u64(idle)
             self._prev_sys_kernel = _ft_to_u64(kern)
             self._prev_sys_user = _ft_to_u64(user)
+
+    def _init_gpu_pdh_counter(self) -> None:
+        """Windows 10/11 내장 pdh.dll로 GPU Engine 사용률 카운터를 초기화합니다 (한국어 OS 호환)."""
+        if not IS_WINDOWS:
+            return
+        try:
+            pdh = ctypes.windll.pdh
+            pdh.PdhOpenQueryW.argtypes = [c_wchar_p, c_size_t, POINTER(c_void_p)]
+            pdh.PdhOpenQueryW.restype = c_ulong
+            pdh.PdhAddEnglishCounterW.argtypes = [c_void_p, c_wchar_p, c_size_t, POINTER(c_void_p)]
+            pdh.PdhAddEnglishCounterW.restype = c_ulong
+            pdh.PdhCollectQueryData.argtypes = [c_void_p]
+            pdh.PdhCollectQueryData.restype = c_ulong
+            pdh.PdhGetFormattedCounterArrayW.argtypes = [
+                c_void_p,
+                c_uint32,
+                POINTER(c_uint32),
+                POINTER(c_uint32),
+                c_void_p,
+            ]
+            pdh.PdhGetFormattedCounterArrayW.restype = c_ulong
+
+            q = c_void_p()
+            c = c_void_p()
+            if pdh.PdhOpenQueryW(None, 0, byref(q)) != 0 or not q:
+                return
+            if pdh.PdhAddEnglishCounterW(q, r"\GPU Engine(*)\Utilization Percentage", 0, byref(c)) != 0 or not c:
+                return
+            pdh.PdhCollectQueryData(q)
+            self._pdh = pdh
+            self._pdh_gpu_query = q
+            self._pdh_gpu_counter = c
+            self._pdh_gpu_ready = True
+        except Exception:
+            self._pdh_gpu_ready = False
+
+    def _get_gpu_util_pct(self) -> float:
+        """Windows 작업 관리자와 동일하게 GPU 엔진별(3D·VideoDecode 등) 합산 최대 사용률(%)을 반환합니다."""
+        if not IS_WINDOWS or not self._pdh_gpu_ready or self._pdh is None:
+            return 0.0
+        now_m = time.perf_counter()
+        if (now_m - self._last_gpu_mono) < 0.9:
+            return self._cached_gpu_pct
+        self._last_gpu_mono = now_m
+        try:
+            if self._pdh.PdhCollectQueryData(self._pdh_gpu_query) != 0:
+                return self._cached_gpu_pct
+
+            class _PDH_FMT_VAL(ctypes.Structure):
+                _fields_ = [("CStatus", c_uint32), ("_pad", c_uint32), ("doubleValue", ctypes.c_double)]
+
+            class _PDH_ITEM(ctypes.Structure):
+                _fields_ = [("szName", c_wchar_p), ("FmtValue", _PDH_FMT_VAL)]
+
+            PDH_FMT_DOUBLE = 0x00000200
+            PDH_MORE_DATA = 0x800007D2
+            buf_size = c_uint32(0)
+            item_cnt = c_uint32(0)
+            st = self._pdh.PdhGetFormattedCounterArrayW(
+                self._pdh_gpu_counter, PDH_FMT_DOUBLE, byref(buf_size), byref(item_cnt), None
+            )
+            if st not in (0, PDH_MORE_DATA) or buf_size.value == 0:
+                return self._cached_gpu_pct
+
+            raw_buf = (c_ubyte * buf_size.value)()
+            st2 = self._pdh.PdhGetFormattedCounterArrayW(
+                self._pdh_gpu_counter, PDH_FMT_DOUBLE, byref(buf_size), byref(item_cnt), ctypes.byref(raw_buf)
+            )
+            if st2 != 0 or item_cnt.value == 0:
+                return self._cached_gpu_pct
+
+            items = ctypes.cast(raw_buf, POINTER(_PDH_ITEM))
+            eng_sums: dict[str, float] = {}
+            for i in range(item_cnt.value):
+                it = items[i]
+                if it.FmtValue.CStatus not in (0, 1):
+                    continue
+                val = float(it.FmtValue.doubleValue)
+                if not (0.0 <= val <= 100.0):
+                    continue
+                nm = (it.szName or "").lower()
+                # 인스턴스명에서 engtype_3d / engtype_videodecode 등 엔진 종류 추출
+                eng_key = "all"
+                pos = nm.find("engtype_")
+                if pos >= 0:
+                    eng_key = nm[pos:]
+                eng_sums[eng_key] = eng_sums.get(eng_key, 0.0) + val
+
+            gpu_pct = min(100.0, max(eng_sums.values())) if eng_sums else 0.0
+            self._cached_gpu_pct = round(gpu_pct, 1)
+            return self._cached_gpu_pct
+        except Exception:
+            return self._cached_gpu_pct
 
     def notify_hangul_key_toggle(self) -> None:
         self._ime_toggle_fallback = (
@@ -966,7 +1066,15 @@ class WinNativeContextAndTelemetry:
                                             # maxLength=4096 상한 (원문은 len만 세고 즉시 SysFreeString 폐기)
                                             if GetText(p_rng, 4096, byref(bstr_ptr)) == 0 and bstr_ptr.value:
                                                 try:
-                                                    total_chars += len(ctypes.wstring_at(bstr_ptr.value))
+                                                    raw_txt = ctypes.wstring_at(bstr_ptr.value)
+                                                    cleaned = (
+                                                        raw_txt.replace("\ufffc", "")
+                                                        .replace("\u200b", "")
+                                                        .replace("\ufeff", "")
+                                                        .replace("\x00", "")
+                                                        .strip()
+                                                    )
+                                                    total_chars += len(cleaned)
                                                 finally:
                                                     self.oleaut32.SysFreeString(bstr_ptr)
                                         finally:
@@ -1440,6 +1548,7 @@ class WinNativeContextAndTelemetry:
 
         _uac, locked = self._is_uac_or_locked_desktop()
         clip_seq = int(self.user32.GetClipboardSequenceNumber())
+        gpu_pct = self._get_gpu_util_pct()
 
         return [
             now_ns,
@@ -1455,7 +1564,7 @@ class WinNativeContextAndTelemetry:
             term_cpu,
             term_fg,
             term_child,
-            0.0,        # gpu_device_util_pct
+            gpu_pct,    # gpu_device_util_pct
             vdec_on,    # gpu_video_decoder_active
             ram_pct,
             swap_mb,
